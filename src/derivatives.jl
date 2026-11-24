@@ -12,29 +12,6 @@ IFTStruct(y::AbstractVector,::Type{DT}) where {DT<:Dual} = IFTStruct(init_y(y,DT
 
 """
 ```julia
-    extract_partials_(x::Dual{T,V,N}) where {T,V,N}
-    extract_partials_(x::Dual{T,V,N}, idx::IDX) where {T,V,N}
-    extract_partials_(x::AbstractArray{<:Dual{T,V,N}}) where {T,V,N}
-    extract_partials_(x::AbstractArray{<:Dual{T,V,N}}, idx::IDX) where {T,V,N}
-```
-Extracts partial derivatives from `ForwardDiff.Dual` numbers. For scalar Duals with a single partial (`N==1`), returns the partial value directly. For scalar Duals with multiple partials or arrays of Duals, returns a [`PartialsArray`](@ref) wrapper for allocation-free access. When an index `idx` is provided, extracts the `idx`-th partial derivative. Here `IDX = ScalarOrAbstractVec{<:Union{Int,CartesianIndex{1}}}`.
-"""
-extract_partials_(x::V,idx::ID) where {V<:Dual,ID<:IDX} = x.partials[idx]
-extract_partials_(x::Dual{T,V,1}) where {T,V} = x.partials[1]
-extract_partials_(x::Dual{T,V,1}, idx::ID) where {T,V,ID<:IDX} = idx == 1 ? x.partials[1] : throw(ArgumentError("Index out of bounds for Dual with 1 partial"))
-extract_partials_(x::V) where {V<:Dual} = PartialsArray(x) # wrap to extract partials
-extract_partials_(x::X) where {X<:AbstractArray{<:Dual}} = PartialsArray(x) # wrap to extract partials
-extract_partials_(x::V,::Colon) where {V<:Dual} = PartialsArray(x) # wrap to extract partials
-extract_partials_(x::X,::Colon) where {X<:AbstractArray{<:Dual}} = PartialsArray(x) # wrap to extract partials
-extract_partials_(x::X,::ID) where {T,V,X<:AbstractArray{Dual{T,V,1}},ID<:IDX} = PartialsArray(x)
-function extract_partials_(x::X,idx::ID) where {N,X<:AbstractArray{<:Dual,N},ID<:IDX}
-    pa = PartialsArray(x)
-    idxs = ntuple(_ -> Colon(), N)
-    return pa[idxs...,idx]
-end
-
-"""
-```julia
     solve_ift(BNi::AbstractVecOrMat{V},neg_A::Union{LU,StaticArrays.LU}) where V<:Real
     solve_ift(BNi::ScalarOrAbstractVecOrMat{V},neg_A) where V
 ```

@@ -13,7 +13,7 @@ function PValueArray(vec::V) where {T,N,V<:AbstractArray{T,N}}
     return PValueArray{TT,N,V}(vec)
 end
 Base.size(A::PValueArray) = size(A.vec)
-Base.getindex(x::PValueArray,I...) = pvalue(getindex(x.vec,I...))
+Base.@propagate_inbounds Base.getindex(x::PValueArray,I...) = pvalue(getindex(x.vec,I...))
 
 # Wrapper for Arrays of Duals, to extract nested primal values without allocating new arrays.
 """
@@ -30,7 +30,7 @@ function NestedPValueArray(vec::V) where {T,N,V<:AbstractArray{T,N}}
     return NestedPValueArray{TT,N,V}(vec)
 end
 Base.size(A::NestedPValueArray) = size(A.vec)
-Base.getindex(x::NestedPValueArray,I...) = nested_pvalue(getindex(x.vec,I...))
+Base.@propagate_inbounds Base.getindex(x::NestedPValueArray,I...) = nested_pvalue(getindex(x.vec,I...))
 
 # Wrapper type to extract partials fields from Dual numbers without allocating new arrays. Acts as AbstractVecOrMat{T}.
 """
@@ -43,19 +43,23 @@ For a Vector of Duals with a single partial we return an AbstractVector. For a V
 """
 struct PartialsArray{T,N,V} <: AbstractArray{T,N} # <: AbstractVecOrMat{T}
    vec::V
+   function PartialsArray{T,N,V}(vec::V) where {T,N,V<:Union{Dual{<:Any,T},AbstractArray{<:Dual{<:Any,T}}}} # function barier to ensure this is type T for vec eltype Dual{<:Any,T}
+       new{T,N,V}(vec)
+   end
 end
-function PartialsArray(vec::V) where {TT,VV,NN,T<:Dual{TT,VV,NN},N,V<:AbstractArray{T,N}}  
+function PartialsArray(vec::V) where {VV,NN,N,V<:AbstractArray{<:Dual{<:Any,VV,NN},N}}  
     NV = N
-    NN == 1 || (NV += 1) # if multiple partials, add one dimension to accommodate them in the output array
+    NN === 1 || (NV += 1) # if multiple partials, add one dimension to accommodate them in the output array
     return PartialsArray{VV,NV,V}(vec)
 end
-PartialsArray(vec::V) where {TT,VV,NN,V<:Dual{TT,VV,NN}} = PartialsArray{VV,1,V}(vec) # for scalar Duals, return a vector of partials
-Base.getindex(x::PartialsArray{VV,1,V},i) where {TT,VV,NN,V<:Dual{TT,VV,NN}} = extract_partials_(x.vec,i) # extract i-th partial from single dual
-Base.getindex(x::PartialsArray{VV,N,V},inds::Vararg{Union{Integer, AbstractUnitRange, Colon}, N}) where {N,TT,VV,NN,V<:AbstractArray{Dual{TT,VV,NN}}} = extract_partials_(x.vec[inds[1:end-1]...], inds[end])
-Base.getindex(x::PartialsArray{VV,N,V},inds::Vararg{Union{Integer, AbstractUnitRange, Colon}, N}) where {N,TT,VV,V<:AbstractArray{Dual{TT,VV,1}}} = extract_partials_(x.vec[inds...])
-Base.size(::PartialsArray{VV,1,V}) where {TT,VV,NN,V<:Dual{TT,VV,NN}} = (NN,)
-Base.size(x::PartialsArray{VV,N,V}) where {N,TT,VV,V<:AbstractArray{Dual{TT,VV,1}}} = size(x.vec)
-Base.size(x::PartialsArray{VV,N,V}) where {N,TT,VV,NN,V<:AbstractArray{Dual{TT,VV,NN}}} = (size(x.vec)...,NN)
+PartialsArray(vec::V) where {VV,V<:Dual{<:Any,VV}} = PartialsArray{VV,1,V}(vec) # for scalar Duals, return a vector of partials. 
+PartialsArray(vec::Dual{<:Any,<:Any,1}) = extract_partials(vec) # If npartials is 1 extract_partials_ is used, just added here for completeness but not used
+Base.@propagate_inbounds Base.getindex(x::PartialsArray{<:Any,1,<:Dual},i) = extract_partials(x.vec,i) # extract i-th partial from single dual
+Base.@propagate_inbounds Base.getindex(x::PartialsArray{<:Any,N,<:AbstractArray},inds::Vararg{Integer, N}) where {N} = extract_partials(x.vec[Base.tail(inds)...], Base.first(inds))
+Base.@propagate_inbounds Base.getindex(x::PartialsArray{<:Any,N,<:AbstractArray{<:Dual{<:Any,<:Any,1}}},inds::Vararg{Integer, N}) where {N} = extract_partials(x.vec[inds...])
+Base.size(::PartialsArray{<:Any,1,<:Dual{<:Any,<:Any,NN}}) where {NN} = (NN,)
+Base.size(x::PartialsArray{<:Any,<:Any,<:AbstractArray{<:Dual{<:Any,<:Any,1}}}) = size(x.vec)
+Base.size(x::PartialsArray{<:Any,<:Any,<:AbstractArray{<:Dual{<:Any,<:Any,NN}}}) where {NN} = (NN,size(x.vec)...)
 
 # Wrapper for conversion of Arrays{Any},to Arrays of Duals without allocating new arrays.
 """
@@ -74,4 +78,4 @@ function PromoteToDualArray(vec::VV, DT::Type{<:Dual}) where {N,V,VV<:AbstractAr
     return PromoteToDualArray{T,N,VV,DT}(vec)
 end
 Base.size(A::PromoteToDualArray) = size(A.vec)
-Base.getindex(x::PromoteToDualArray{T,N,V,DT},I...) where {T,N,V,DT} = promote_common_dual_type(getindex(x.vec,I...), DT)
+Base.@propagate_inbounds Base.getindex(x::PromoteToDualArray{T,N,V,DT},I...) where {T,N,V,DT} = promote_common_dual_type(getindex(x.vec,I...), DT)

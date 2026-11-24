@@ -2,7 +2,7 @@ module IFTDualsStaticArraysExt
 
 import IFTDuals: solve_ift, PromoteToDualArray, pvalue, nested_pvalue, update_dual, IFTStruct, solve_partials, init_y, update_dual, check_partials_seed_dims, unwrap_function, update_dual_, seed_symm, seed_symm_, seed_mixed, seed_mixed_
 import ForwardDiff: Dual, Partials
-import StaticArrays: SVector, MArray, StaticArray, StaticVector, StaticMatrix, similar_type, LU, ldiv! # ldiv! is essentially from LinearAlgebra
+import StaticArrays: SVector, SArray, MArray, StaticArray, StaticVector, StaticMatrix, similar_type, LU, ldiv! # ldiv! is essentially from LinearAlgebra
 
 # Additional helpers
 swaprows!(a::AbstractMatrix,i,j) = Base.swaprows!(a,i,j);
@@ -81,5 +81,18 @@ end
 # utils.jl overloads
 pvalue(x::V) where {S,T<:Dual,N,V<:StaticArray{S,T,N}} = pvalue.(x) # handle with broadcasting, ensures that we return the same type of StaticArray
 nested_pvalue(x::V) where {S,T<:Dual,N,V<:StaticArray{S,T,N}} = nested_pvalue.(x) # handle with broadcasting, ensures that we return the same type of StaticArray
+
+# api.jl overloads
+function construct_BK_buff(::Val{true}, ::Type{DT}, neg_J::TJ) where {DT<:Dual,TJ<:Union{Number,LU}} # first arg is wether or not static arrays should be used
+    partials_dims = get_partials_dims(DT)
+    all(Base.Fix1(===, 1), partials_dims) && TJ <: Number && return nothing
+    return SArray # We do not know the size here yet. SArrays are constructed as needed. 
+end
+
+function get_subarr(::Type{<:SArray}, parts_arr::AbstractArray{T}) where {T}
+    S = Tuple{size(parts_arr)...}
+    BK = SArray{S,T}(parts_arr)
+    return BK
+end
 
 end

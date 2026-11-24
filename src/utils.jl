@@ -1,11 +1,51 @@
 const noADTypes = Union{String, Symbol, Nothing, Missing, Function}
 
-# Local composed function as to not overwrite/overload Base.:∘. Overloading Base.:∘ may cause issues with other packages/code 
-∘(f::F,::typeof(identity)) where {F<:Function} = f
-∘(::typeof(identity),f::F) where {F<:Function} = f
+struct WrapperDerJac{inplace,F,A} # wrapper to compute Der/Jac using ForwardDiff with no boxing
+    f::F
+    args::A
+end
+WrapperDerJac{inplace}(f::F,args::A) where {inplace,F,A} = WrapperDerJac{inplace,F,A}(f,args)
+(f::WrapperDerJac{false})(x) = f.f(x,f.args)
+(f::WrapperDerJac{true})(F,x) = f.f(F,x,f.args)
+
+struct ComposedF{F<:Tuple} # ComposedFunction, but stored directly as a tuple. 
+    f::F
+    function ComposedF{F}(f::F) where F<:Tuple
+        length(f) === 0 && throw(ArgumentError("Cannot create empty composed"))
+        new{F}(f)
+    end
+end
+ComposedF(f::ComposedF) = f
+ComposedF(f::F) where F<:Function = ComposedF{Tuple{F}}((f,))
+ComposedF(f::F) where F<:Tuple = ComposedF{F}(f)
+
+(f::ComposedF)(x) = eval_composed(f.f,x)
+eval_composed(f::Tuple{<:Function}, x) = f(x)
+eval_composed(f::Tuple, x) = eval_composed(Base.front(f),Base.last(f)(x))
+
+# Local composed function 
+∘(f::F,::typeof(identity)) where {F} = ComposedF(f)
+∘(::typeof(identity),f::F) where {F} = ComposedF(f)
 ∘(::typeof(identity),::typeof(identity)) = identity # curb ambiguity
-∘(f1::F1,f2::F2) where {F1<:Function,F2<:Function} = Base.:∘(f1,f2)
-restructure_composed_(f::F) where {F<:ComposedFunction} = foldl(∘,Base.unwrap_composed(f)) # restructure COmposedFunction such that inner is always a function 
+∘(f1::F1,f2::ComposedF) where {F1<:Function} = ComposedF((f1,f2.f...)) # no need for other variants of this, we only use this for construction
+
+get_partials_dims(::Type{<:Dual{<:Any,<:Number,N}}) where N = (N,)
+get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_dims(V)...,N)
+
+# functions to extract partials
+"""
+```julia
+    extract_partials(x::Dual{T,V,N}) where {T,V,N}
+    extract_partials(x::Dual{T,V,N}, idx::IDX) where {T,V,N}
+    extract_partials(x::AbstractArray{<:Dual{T,V,N}}) where {T,V,N}
+    extract_partials(x::AbstractArray{<:Dual{T,V,N}}, idx::Integer) where {T,V,N}
+```
+Extracts partial derivatives from `ForwardDiff.Dual` numbers. For scalar Duals with a single partial (`N==1`), returns the partial value directly. For scalar Duals with multiple partials or arrays of Duals, returns a [`PartialsArray`](@ref) wrapper for allocation-free access. When an index `idx` is provided, extracts the `idx`-th partial derivative
+"""
+extract_partials(x::Dual{T,V,1}) where {T,V} = @inbounds x.partials[1] # single partial with scalar - return a scalar
+Base.@propagate_inbounds extract_partials(x::Dual,idx::Integer) = x.partials[idx]
+extract_partials(x::Dual) = PartialsArray(x) # wrap to extract partials
+extract_partials(x::AbstractArray{<:Dual}) = PartialsArray(x) # wrap to extract partials
 
 # Functions to extract the inner most primal value from nested Duals in generic Data structures
 """
