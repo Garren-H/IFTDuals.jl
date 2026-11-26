@@ -64,7 +64,7 @@
 
     function get_AD_inplace(x,θ)
         F = similar(x)
-        return ift(x,f!,θ;Fbuff=F,inplace=true)
+        return ift(x,f!,θ;Fbuff=F,inplace=Val(true))
     end;
 
     function get_x_AD(x, θ::Tuple)
@@ -132,19 +132,19 @@
     end
 
     # test using SVector as input
-    get_x_SVector(θ;tag_is_mixed::Bool=false,plusmin::Symbol=:plus) = begin
+    get_x_SVector(θ;tag_is_mixed::Val=Val(false),plusmin::Symbol=:plus) = begin
         θp = nested_pvalue(θ)
         x = SVector{3}(closed_form_solution(θp; plusmin=plusmin))
-        return ift(x,f_static,θ,θp;tag_is_mixed=tag_is_mixed)
+        return ift(x,f_static,θ,θp;tag_is_mixed=tag_is_mixed, use_static=Val(true))
     end
     @testset "SVector Input: 1st and 2nd order using both single and mixed tags" begin
-        x₁_svec = get_x_SVector(θ₁; tag_is_mixed=false);
+        x₁_svec = get_x_SVector(θ₁; tag_is_mixed=Val(false));
         @test x₁_svec ≈ x₁ₜ
         @test (x₁_svec isa SVector)
-        x₂_svec = get_x_SVector(θ₂; tag_is_mixed=true);
+        x₂_svec = get_x_SVector(θ₂; tag_is_mixed=Val(true));
         @test x₂_svec ≈ x₂ₜ
         @test (x₂_svec isa SVector)
-        x₂_svec = get_x_SVector(θ₂; tag_is_mixed=false);
+        x₂_svec = get_x_SVector(θ₂; tag_is_mixed=Val(false));
         @test x₂_svec ≈ x₂ₜ
         @test (x₂_svec isa SVector)
     end
@@ -171,7 +171,7 @@ end
     test_f(x) = begin
         xp = nested_pvalue(x)
         y = h(xp)
-        ift(y,f,x,xp;tag_is_mixed=true)
+        ift(y,f,x,xp;tag_is_mixed=Val(true))
     end
     y_true = value_derivative_and_second_derivative(h,AFD,x)
     y_ift = value_derivative_and_second_derivative(test_f,AFD,x)
@@ -179,7 +179,7 @@ end
     test_f_mixed(x) = begin
         xp = nested_pvalue(x)
         y = h(xp)
-        ift(y,f,x,xp;tag_is_mixed=true)
+        ift(y,f,x,xp;tag_is_mixed=Val(true))
     end
     y_ift_mixed = value_derivative_and_second_derivative(test_f_mixed,AFD,x)
     @test all(y_ift_mixed .≈ y_true)

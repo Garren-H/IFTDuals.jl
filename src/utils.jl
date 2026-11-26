@@ -1,5 +1,7 @@
 const noADTypes = Union{String, Symbol, Nothing, Missing, Function}
 
+ismutable(y) = Base.ismutable(y) # as to not overload Base.ismutable
+
 struct WrapperDerJac{inplace,F,A} # wrapper to compute Der/Jac using ForwardDiff with no boxing
     f::F
     args::A
@@ -7,6 +9,10 @@ end
 WrapperDerJac{inplace}(f::F,args::A) where {inplace,F,A} = WrapperDerJac{inplace,F,A}(f,args)
 (f::WrapperDerJac{false})(x) = f.f(x,f.args)
 (f::WrapperDerJac{true})(F,x) = f.f(F,x,f.args)
+
+inner_f(f::Tuple) = Base.last(f) # inner is always the final function in a unwrapped composed
+outer_f(f::Tuple{Function,Function}) = Base.first(f)
+outer_f(f::Tuple) = Base.front(f)
 
 struct ComposedF{F<:Tuple} # ComposedFunction, but stored directly as a tuple. 
     f::F
@@ -20,17 +26,32 @@ ComposedF(f::F) where F<:Function = ComposedF{Tuple{F}}((f,))
 ComposedF(f::F) where F<:Tuple = ComposedF{F}(f)
 
 (f::ComposedF)(x) = eval_composed(f.f,x)
-eval_composed(f::Tuple{<:Function}, x) = f(x)
-eval_composed(f::Tuple, x) = eval_composed(Base.front(f),Base.last(f)(x))
+eval_composed(f::Function, x) = f(x)
+eval_composed(f::Tuple, x) = eval_composed(outer_f(f),inner_f(f)(x))
 
 # Local composed function 
-∘(f::F,::typeof(identity)) where {F} = ComposedF(f)
-∘(::typeof(identity),f::F) where {F} = ComposedF(f)
-∘(::typeof(identity),::typeof(identity)) = identity # curb ambiguity
-∘(f1::F1,f2::ComposedF) where {F1<:Function} = ComposedF((f1,f2.f...)) # no need for other variants of this, we only use this for construction
+∘(f::Function,::typeof(identity)) = f
+∘(::typeof(identity),f::Function) = f
+∘(f1::Function,f2::Function) = ComposedF((f1,f2))
+∘(f1::Function,f2::ComposedF) = ComposedF((f1,f2.f...))
+∘(f1::ComposedF,f2::Function) = ComposedF((f1.f...,f2))
+∘(f1::ComposedF,f2::ComposedF) = ComposedF((f1.f...,f2.f...))
+# curb ambigiouty
+∘(::typeof(identity),::typeof(identity)) = identity
+∘(f::ComposedF,::typeof(identity)) = f
+∘(::typeof(identity),f::ComposedF) =  f
 
+unwrap_function(f::Function) = f
+unwrap_function(f::ComposedF) = f.f
+
+# skip partials with naprtials == 1
 get_partials_dims(::Type{<:Dual{<:Any,<:Number,N}}) where N = (N,)
+get_partials_dims(::Type{<:Dual{<:Any,<:Number,1}}) = ()
 get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_dims(V)...,N)
+get_partials_dims(::Type{<:Dual{<:Any,V,1}}) where {V<:Dual} = get_partials_dims(V)
+
+order_greater_than_one(::Type{<:Dual{<:Any,<:Dual}}) = true
+order_greater_than_one(::Type{<:Dual}) = false
 
 # functions to extract partials
 """
@@ -46,6 +67,17 @@ extract_partials(x::Dual{T,V,1}) where {T,V} = @inbounds x.partials[1] # single 
 Base.@propagate_inbounds extract_partials(x::Dual,idx::Integer) = x.partials[idx]
 extract_partials(x::Dual) = PartialsArray(x) # wrap to extract partials
 extract_partials(x::AbstractArray{<:Dual}) = PartialsArray(x) # wrap to extract partials
+
+# check for symmetry
+"""
+```julia
+    is_symm(::Type{<:Dual})::Bool
+```
+Check if the outer two Dual layers have symmetric tags, meaning `value.partials == partials.value`. For `Tag{F1,V1}` and `Tag{F2,V2}`, checks if `F1 === F2` and that the number of partials match (`N2 === N`). Returns `false` for non-nested Duals.
+"""
+is_symm(::Type{<:Dual}) = false # default to false for non-nested duals
+is_symm(::Type{<:Dual{T,<:Dual{T2,<:Any,N2},N}}) where {T,N,T2,N2} = (N2 === N) && is_symm(T,T2)
+is_symm(::Type{<:Tag{F1}}, ::Type{<:Tag{F2}}) where {F1,F2} = F1 === F2
 
 # Functions to extract the inner most primal value from nested Duals in generic Data structures
 """

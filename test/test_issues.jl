@@ -25,7 +25,7 @@
             #vieta formulas for the quadratic
             SVector(x1*x2 - c/a,x1 + x2 + b/a)
         end
-        return ift(x,f,tups,tups_primal)
+        return ift(x,f,tups,tups_primal; use_static=Val(true))
     end
 
     issue_05(x) = quadratic_solver((x,2x-1,x*x))[1]

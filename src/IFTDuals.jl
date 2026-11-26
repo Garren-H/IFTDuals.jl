@@ -1,6 +1,6 @@
 module IFTDuals
 
-import ForwardDiff: Tag, Dual, Partials, partials, value, order, tagtype, valtype, npartials, derivative, jacobian, jacobian!
+import ForwardDiff: Tag, Dual, Partials, partials, value, order, tagtype, valtype, npartials, derivative, jacobian!
 import LinearAlgebra: lu!, lu, LU, checksquare, ldiv!, ldiv
 # import DifferentiationInterface: derivative, jacobian, AutoForwardDiff, Constant
 
@@ -12,8 +12,9 @@ const IDX = ScalarOrAbstractVec{<:Union{Int,CartesianIndex{1}}} # Alias for vali
 include("errors.jl")
 include("checks.jl")
 include("utils.jl")
+include("abstractarrays.jl")
+include("api.jl")
 include("derivatives.jl")
 include("update_duals.jl")
-include("abstractarrays.jl")
 
 end
