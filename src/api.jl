@@ -231,8 +231,6 @@ function construct_BK_buff(
     end
 end
 
-get_subarr(::Nothing, parts_val::Number) = parts_val
-
 function get_subarr(BK_buff::Array{T,N}, parts_arr::AbstractArray{T,NP}) where {T,N,NP}
     N < NP && throw(error("Oops"))
     s = size(parts_arr)
@@ -241,8 +239,9 @@ function get_subarr(BK_buff::Array{T,N}, parts_arr::AbstractArray{T,NP}) where {
     return BK
 end
 
-get_subarr(IFTObj::IFTObject, parts::Union{Number,AbstractArray{<:Number}}) =
+get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) =
     get_subarr(IFTObj.BK_buff, parts)
+get_subarr(::IFTObject, parts::Number) = parts # no need to store in arr
 
 extract_y(IFTObj::IFTObject) = extract_y(IFTObj.y)
 extract_y(y::IFTStruct) = y.y
