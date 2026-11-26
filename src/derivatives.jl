@@ -126,13 +126,12 @@ end
 ```
 For a given order of differentiation with mixed tags, recursively computes all directional derivatives using the implicit function theorem. First recurses into `partials.value` fields (via `pvalue`), then solves the `partials.value` level via `solve_partials_value`, and finally recurses into `partials.partials` fields (via `extract_partials`). At each level, `solve_partials_value` checks for symmetric layers to avoid redundant solves.
 """
-function ift_(IFTObj::IFTObject{true}, args, BNi::Union{Dual{<:Any,V},AbstractArray{<:Dual{<:Any,V}}}, fB::FB, fY::FY) where {V,FB,FY}
+function ift_(IFTObj::IFTObject{true}, args, BNi::Union{Dual{<:Any,V},AbstractArray{<:Dual{<:Any,V}}}, fY::FY, fB::FB) where {V,FB,FY}
     if V<:Dual # Recursion
-        ift_(IFTObj, args, pvalue(BNi), pvalue∘fB, fY) # returns the partials.value field with all fields solved. 
-        fB = solve_partials_value(IFTObj, args, BNi, fB, fY)  
+        ift_(IFTObj, args, pvalue(BNi), fY, pvalue∘fB) # returns the partials.value field with all fields solved. 
+        fB = solve_partials_value(IFTObj, args, BNi, fY, fB)  
         BNi = fB(getBNi(IFTObj,args,fY)) # Evaluate at the new dual and perform
-        @info "ift_ mixed eltype(BNi) = $(eltype(BNi))"
-        return ift_(IFTObj, args, extract_partials(BNi), extract_partials ∘ fB, fY)
+        return ift_(IFTObj, args, extract_partials(BNi), fY, extract_partials ∘ fB)
     end
     return solve_partials(IFTObj,BNi,fB∘fY) 
 end
@@ -141,8 +140,7 @@ function ift_recursive(IFTObj::IFTObject{true}, args, ::Type{<:Dual{<:Any,V}}, f
         ift_recursive(IFTObj, args, V, pvalue∘fY) # get previous values first
         fB = solve_partials_value(IFTObj, args, fY, identity)
         BNi = fB(getBNi(IFTObj,args,fY))
-        @info "ift_recursive mixed eltype(BNi) = $(eltype(BNi))"
-        return ift_(IFTObj, args, extract_partials(BNi), extract_partials∘fB, fY)
+        return ift_(IFTObj, args, extract_partials(BNi), fY, extract_partials∘fB)
     end
     # First order dual
     BNi = getBNi(IFTObj,args,fY)
