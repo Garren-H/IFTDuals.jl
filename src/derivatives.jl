@@ -270,7 +270,7 @@ function ift(
 end
 
 function ift(IFTObj::IFTObject{<:Any,DT}, args; args_needs_promotion::Bool = true) where {DT<:Dual}
-    IFTObj = ift(IFTObj, args_needs_promotion ? promote_common_dual_type(args, DT) : args, DT)
+    IFTObj = ift_recursive(IFTObj, args_needs_promotion ? promote_common_dual_type(args, DT) : args, DT)
     return extract_y(IFTObj)
 end
 
