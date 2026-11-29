@@ -1,4 +1,4 @@
-const noADTypes = Union{String, Symbol, Nothing, Missing, Function}
+const noADTypes = Union{String,Symbol,Nothing,Missing,Function}
 
 ismutable(y) = Base.ismutable(y) # as to not overload Base.ismutable
 
@@ -6,9 +6,9 @@ struct WrapperDerJac{inplace,F,A} # wrapper to compute Der/Jac using ForwardDiff
     f::F
     args::A
 end
-WrapperDerJac{inplace}(f::F,args::A) where {inplace,F,A} = WrapperDerJac{inplace,F,A}(f,args)
-(f::WrapperDerJac{false})(x) = f.f(x,f.args)
-(f::WrapperDerJac{true})(F,x) = f.f(F,x,f.args)
+WrapperDerJac{inplace}(f::F, args::A) where {inplace,F,A} = WrapperDerJac{inplace,F,A}(f, args)
+(f::WrapperDerJac{false})(x) = f.f(x, f.args)
+(f::WrapperDerJac{true})(F, x) = f.f(F, x, f.args)
 
 inner_f(f::Tuple) = Base.last(f) # inner is always the final function in a unwrapped composed
 outer_f(f::Tuple{Function,Function}) = Base.first(f)
@@ -16,38 +16,38 @@ outer_f(f::Tuple) = Base.front(f)
 
 struct ComposedF{F<:Tuple} # ComposedFunction, but stored directly as a tuple. 
     f::F
-    function ComposedF{F}(f::F) where F<:Tuple
+    function ComposedF{F}(f::F) where {F<:Tuple}
         length(f) === 0 && throw(ArgumentError("Cannot create empty composed"))
         new{F}(f)
     end
 end
 ComposedF(f::ComposedF) = f
-ComposedF(f::F) where F<:Function = ComposedF{Tuple{F}}((f,))
-ComposedF(f::F) where F<:Tuple = ComposedF{F}(f)
+ComposedF(f::F) where {F<:Function} = ComposedF{Tuple{F}}((f,))
+ComposedF(f::F) where {F<:Tuple} = ComposedF{F}(f)
 
-(f::ComposedF)(x) = eval_composed(f.f,x)
+(f::ComposedF)(x) = eval_composed(f.f, x)
 eval_composed(f::Function, x) = f(x)
-eval_composed(f::Tuple, x) = eval_composed(outer_f(f),inner_f(f)(x))
+eval_composed(f::Tuple, x) = eval_composed(outer_f(f), inner_f(f)(x))
 
 # Local composed function 
-∘(f::Function,::typeof(identity)) = f
-∘(::typeof(identity),f::Function) = f
-∘(f1::Function,f2::Function) = ComposedF((f1,f2))
-∘(f1::Function,f2::ComposedF) = ComposedF((f1,f2.f...))
-∘(f1::ComposedF,f2::Function) = ComposedF((f1.f...,f2))
-∘(f1::ComposedF,f2::ComposedF) = ComposedF((f1.f...,f2.f...))
+∘(f::Function, ::typeof(identity)) = f
+∘(::typeof(identity), f::Function) = f
+∘(f1::Function, f2::Function) = ComposedF((f1, f2))
+∘(f1::Function, f2::ComposedF) = ComposedF((f1, f2.f...))
+∘(f1::ComposedF, f2::Function) = ComposedF((f1.f..., f2))
+∘(f1::ComposedF, f2::ComposedF) = ComposedF((f1.f..., f2.f...))
 # curb ambigiouty
-∘(::typeof(identity),::typeof(identity)) = identity
-∘(f::ComposedF,::typeof(identity)) = f
-∘(::typeof(identity),f::ComposedF) =  f
+∘(::typeof(identity), ::typeof(identity)) = identity
+∘(f::ComposedF, ::typeof(identity)) = f
+∘(::typeof(identity), f::ComposedF) = f
 
 unwrap_function(f::Function) = f
 unwrap_function(f::ComposedF) = f.f
 
 # skip partials with naprtials == 1
-get_partials_dims(::Type{<:Dual{<:Any,<:Number,N}}) where N = (N,)
+get_partials_dims(::Type{<:Dual{<:Any,<:Number,N}}) where {N} = (N,)
 get_partials_dims(::Type{<:Dual{<:Any,<:Number,1}}) = ()
-get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_dims(V)...,N)
+get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_dims(V)..., N)
 get_partials_dims(::Type{<:Dual{<:Any,V,1}}) where {V<:Dual} = get_partials_dims(V)
 
 order_greater_than_one(::Type{<:Dual{<:Any,<:Dual}}) = true
@@ -64,7 +64,7 @@ order_greater_than_one(::Type{<:Dual}) = false
 Extracts partial derivatives from `ForwardDiff.Dual` numbers. For scalar Duals with a single partial (`N==1`), returns the partial value directly. For scalar Duals with multiple partials or arrays of Duals, returns a [`PartialsArray`](@ref) wrapper for allocation-free access. When an index `idx` is provided, extracts the `idx`-th partial derivative
 """
 extract_partials(x::Dual{T,V,1}) where {T,V} = @inbounds x.partials[1] # single partial with scalar - return a scalar
-Base.@propagate_inbounds extract_partials(x::Dual,idx::Integer) = x.partials[idx]
+Base.@propagate_inbounds extract_partials(x::Dual, idx::Integer) = x.partials[idx]
 extract_partials(x::Dual) = PartialsArray(x) # wrap to extract partials
 extract_partials(x::AbstractArray{<:Dual}) = PartialsArray(x) # wrap to extract partials
 
@@ -76,7 +76,7 @@ extract_partials(x::AbstractArray{<:Dual}) = PartialsArray(x) # wrap to extract 
 Check if the outer two Dual layers have symmetric tags, meaning `value.partials == partials.value`. For `Tag{F1,V1}` and `Tag{F2,V2}`, checks if `F1 === F2` and that the number of partials match (`N2 === N`). Returns `false` for non-nested Duals.
 """
 is_symm(::Type{<:Dual}) = false # default to false for non-nested duals
-is_symm(::Type{<:Dual{T,<:Dual{T2,<:Any,N2},N}}) where {T,N,T2,N2} = (N2 === N) && is_symm(T,T2)
+is_symm(::Type{<:Dual{T,<:Dual{T2,<:Any,N2},N}}) where {T,N,T2,N2} = (N2 === N) && is_symm(T, T2)
 is_symm(::Type{<:Tag{F1}}, ::Type{<:Tag{F2}}) where {F1,F2} = F1 === F2
 
 # Functions to extract the inner most primal value from nested Duals in generic Data structures
@@ -87,7 +87,7 @@ is_symm(::Type{<:Tag{F1}}, ::Type{<:Tag{F2}}) where {F1,F2} = F1 === F2
 ```
 Checks if the eltypes contain any Duals. If it does, returns true. This is a helper function intended for internal use.
 """
-has_duals_type(V::Type) = V<:Dual
+has_duals_type(V::Type) = V <: Dual
 has_duals_type(x::Tuple) = any(has_duals_type, x)
 has_duals_type(x::AbstractArray) = any(has_duals_type, x)
 has_dual(x) = has_duals_type(promote_my_type(x)) # helper which acts on instances
@@ -118,30 +118,30 @@ pvalue(x::MyStruct{T1,T2}) where {T1<:Real,T2<:Real} = MyStruct{pvalue(T1),pvalu
 We encourage the usage of `pvalue` to ensure `x.a` and/or `x.c` are correctly handled if they are custom structs themselves.
 """
 pvalue(::Type{DT}) where {T,V,N,DT<:Dual{T,V,N}} = V
-pvalue(::Type{NTuple{N,T}}) where {N,T} = NTuple{N, pvalue(T)}
-pvalue(::Type{Dict{K,V}}) where {K,V} = Dict{K, pvalue(V)}
-pvalue(::Type{T}) where T<:noADTypes = T # non-Dual types
-@generated function pvalue_structs(::Type{V}) where V
-    construct_type = Expr(:curly,Base.typename(V).wrapper)
+pvalue(::Type{NTuple{N,T}}) where {N,T} = NTuple{N,pvalue(T)}
+pvalue(::Type{Dict{K,V}}) where {K,V} = Dict{K,pvalue(V)}
+pvalue(::Type{T}) where {T<:noADTypes} = T # non-Dual types
+@generated function pvalue_structs(::Type{V}) where {V}
+    construct_type = Expr(:curly, Base.typename(V).wrapper)
     construct_eltypes = V.parameters
     for elt in construct_eltypes
-       push!(construct_type.args,:(pvalue($elt)))
+        push!(construct_type.args, :(pvalue($elt)))
     end
     return construct_type
 end
-function pvalue(::Type{V}) where V #return constructor for structs. I.e. for MyStruct{Dual{T,V,N},String} apply pvalue to each field type
-   if isstructtype(V)
+function pvalue(::Type{V}) where {V} #return constructor for structs. I.e. for MyStruct{Dual{T,V,N},String} apply pvalue to each field type
+    if isstructtype(V)
         construct_eltypes = V.parameters
         length(construct_eltypes) > 0 || return V # base case Struct does not contain any field types
         return pvalue_structs(V)
-   end
-   return V # non-Dual types
+    end
+    return V # non-Dual types
 end
-pvalue(x::V) where V<:Dual = value(x)
-pvalue(x::T) where T<:Tuple = map(pvalue, x)
-pvalue(x::Dict{K,V}) where {K,V} = Dict(k => pvalue(v) for (k,v) in pairs(x))
-pvalue(x::T) where T<:noADTypes = x # non-Dual types
-@generated function pvalue_structs(x::T) where T
+pvalue(x::V) where {V<:Dual} = value(x)
+pvalue(x::T) where {T<:Tuple} = map(pvalue, x)
+pvalue(x::Dict{K,V}) where {K,V} = Dict(k => pvalue(v) for (k, v) in pairs(x))
+pvalue(x::T) where {T<:noADTypes} = x # non-Dual types
+@generated function pvalue_structs(x::T) where {T}
     fldnames = fieldnames(T)
     construct_type = Expr(:call, pvalue(T)) # call to reconstruct type with primal eltypes
     for n in fldnames
@@ -149,7 +149,7 @@ pvalue(x::T) where T<:noADTypes = x # non-Dual types
     end
     return construct_type
 end
-function pvalue(x::T) where T # handle structs specifically 
+function pvalue(x::T) where {T} # handle structs specifically 
     if isstructtype(T)
         has_dual(x) || return x # base case when no Duals are present
         return pvalue_structs(x)
@@ -188,29 +188,29 @@ We encourage the usage of `nested_pvalue` to ensure `x.a` and/or `x.c` are corre
 """
 nested_pvalue(::Type{Dual{T,V,N}}) where {T,V,N} = pvalue(V) # base case when V is not Dual
 nested_pvalue(::Type{Dual{T,V,N}}) where {T,V<:Dual,N} = nested_pvalue(V)
-nested_pvalue(::Type{NTuple{N,T}}) where {N,T} = NTuple{N, nested_pvalue(T)}
-nested_pvalue(::Type{Dict{K,V}}) where {K,V} = Dict{K, nested_pvalue(V)}
-nested_pvalue(::Type{T}) where T<:noADTypes = T # non-Dual types
+nested_pvalue(::Type{NTuple{N,T}}) where {N,T} = NTuple{N,nested_pvalue(T)}
+nested_pvalue(::Type{Dict{K,V}}) where {K,V} = Dict{K,nested_pvalue(V)}
+nested_pvalue(::Type{T}) where {T<:noADTypes} = T # non-Dual types
 
-@generated function nested_pvalue_structs(::Type{T}) where T
-    construct_type = Expr(:curly,Base.typename(T).wrapper)
+@generated function nested_pvalue_structs(::Type{T}) where {T}
+    construct_type = Expr(:curly, Base.typename(T).wrapper)
     construct_eltypes = T.parameters
     for elt in construct_eltypes
-       push!(construct_type.args,:(nested_pvalue($elt)))
+        push!(construct_type.args, :(nested_pvalue($elt)))
     end
     return construct_type
 end
 
-function nested_pvalue(::Type{T}) where T 
+function nested_pvalue(::Type{T}) where {T}
     if isstructtype(T) # attempt to reconstruct struct type with primal eltypes
         construct_eltypes = T.parameters
-        length(construct_eltypes) > 0 || return T 
+        length(construct_eltypes) > 0 || return T
         return nested_pvalue_structs(T)
     end
     return T # fallback to Type for non-struct types
 end
 
-@generated function nested_pvalue_structs(x::T) where T
+@generated function nested_pvalue_structs(x::T) where {T}
     fldnames = fieldnames(T)
     construct_type = Expr(:call, nested_pvalue(T)) # call to reconstruct type with primal eltypes
     for n in fldnames
@@ -219,18 +219,18 @@ end
     return construct_type
 end
 
-function nested_pvalue(x::T) where T
+function nested_pvalue(x::T) where {T}
     if isstructtype(T) #attempt to reconstruct struct type with primal eltypes
         has_dual(x) || return x # base case when no Duals are present
-        return nested_pvalue_structs(x) 
+        return nested_pvalue_structs(x)
     end
     return x # non-Dual types
 end
 nested_pvalue(x::Dual{T,V,N}) where {T,V,N} = pvalue(x)
 nested_pvalue(x::Dual{T,V,N}) where {T,V<:Dual,N} = nested_pvalue(pvalue(x))
-nested_pvalue(x::T) where T<:Tuple = map(nested_pvalue, x)
-nested_pvalue(x::Dict{K,V}) where {K,V} = Dict(k => nested_pvalue(v) for (k,v) in pairs(x))
-nested_pvalue(x::V) where V<:noADTypes = x # non-Dual types
+nested_pvalue(x::T) where {T<:Tuple} = map(nested_pvalue, x)
+nested_pvalue(x::Dict{K,V}) where {K,V} = Dict(k => nested_pvalue(v) for (k, v) in pairs(x))
+nested_pvalue(x::V) where {V<:noADTypes} = x # non-Dual types
 nested_pvalue(x::V) where {T<:Dual,N,V<:AbstractArray{T,N}} = NestedPValueArray(x)
 function nested_pvalue(x::V) where {T,N,V<:AbstractArray{T,N}} # handle arrays of mixed or non-Dual types
     !has_dual(x) && return x # no Duals, return original array
@@ -269,27 +269,31 @@ promote_common_dual_type(x::MyStruct{T,T},DT::Type{T}) where T = x # already des
 
 We encourage the usage of `promote_common_dual_type` to ensure `x.a` and/or `x.c` are correctly handled if they are custom structs themselves.
 """
-promote_common_dual_type(x::Tuple, DT::Type{<:Dual}) = map(Base.Fix2(promote_common_dual_type,DT), x)
+promote_common_dual_type(x::Tuple, DT::Type{<:Dual}) =
+    map(Base.Fix2(promote_common_dual_type, DT), x)
 promote_common_dual_type(x::NTuple{N,V}, ::Type{V}) where {N,V<:Dual} = x # already of desired type
-promote_common_dual_type(x::V, DT::Type{<:Dual}) where V<:Dual = convert(DT,x)
-promote_common_dual_type(x::V, ::Type{V}) where V<:Dual = x # already of desired type
-promote_common_dual_type(x::X, DT::Type{<:Dual}) where {V,X<:AbstractArray{V}} = PromoteToDualArray(x, DT) 
+promote_common_dual_type(x::V, DT::Type{<:Dual}) where {V<:Dual} = convert(DT, x)
+promote_common_dual_type(x::V, ::Type{V}) where {V<:Dual} = x # already of desired type
+promote_common_dual_type(x::X, DT::Type{<:Dual}) where {V,X<:AbstractArray{V}} =
+    PromoteToDualArray(x, DT)
 promote_common_dual_type(x::X, ::Type{V}) where {V<:Dual,X<:AbstractArray{V}} = x # already of desired type
-promote_common_dual_type(x::V, ::Type{<:Dual}) where V<:noADTypes = x # non-Dual types
-promote_common_dual_type(x::Dict{K,V}, DT::Type{<:Dual}) where {K,V} = Dict(k => promote_common_dual_type(v,DT) for (k,v) in pairs(x))
+promote_common_dual_type(x::V, ::Type{<:Dual}) where {V<:noADTypes} = x # non-Dual types
+promote_common_dual_type(x::Dict{K,V}, DT::Type{<:Dual}) where {K,V} =
+    Dict(k => promote_common_dual_type(v, DT) for (k, v) in pairs(x))
 promote_common_dual_type(x::Dict{K,V}, ::Type{V}) where {K,V<:Dual} = x # already of desired type
-promote_common_dual_type(::Type{V1}, ::Type{V2}) where {V1<:Dual,V2<:Dual} = promote_type(V1,V2) == V2 ? V2 : throw(ArgumentError("Cannot promote $V1 to $V2")) # return target V2, but make sure we can promote
+promote_common_dual_type(::Type{V1}, ::Type{V2}) where {V1<:Dual,V2<:Dual} =
+    promote_type(V1, V2) == V2 ? V2 : throw(ArgumentError("Cannot promote $V1 to $V2")) # return target V2, but make sure we can promote
 
 @generated function promote_common_dual_type_structs(::Type{V1}, ::Type{DT}) where {V1,DT<:Dual}
-    construct_type = Expr(:curly,Base.typename(V1).wrapper)
+    construct_type = Expr(:curly, Base.typename(V1).wrapper)
     construct_eltypes = V1.parameters
     for elt in construct_eltypes
-       push!(construct_type.args,:(promote_common_dual_type($elt, DT)))
+        push!(construct_type.args, :(promote_common_dual_type($elt, DT)))
     end
     return construct_type
 end
 
-function promote_common_dual_type(::Type{V1}, DT::Type{<:Dual}) where V1
+function promote_common_dual_type(::Type{V1}, DT::Type{<:Dual}) where {V1}
     if isstructtype(V1) #attempt to reconstruct struct type with promoted eltypes
         construct_eltypes = V1.parameters
         length(construct_eltypes) > 0 || return V1 # base case when no Duals are present
@@ -307,7 +311,7 @@ end
     return construct_type
 end
 
-function promote_common_dual_type(x::T, DT::Type{<:Dual}) where T
+function promote_common_dual_type(x::T, DT::Type{<:Dual}) where {T}
     if isstructtype(T)
         has_dual(x) || return x # base case when no Duals are present
         return promote_common_dual_type_structs(x, DT)
@@ -330,7 +334,7 @@ function get_common_dual_type(x)
 end
 
 # Promotion functions to get the common numeric supertype from generic Data structures
-_reduce(x) = reduce(promote_my_type, x; init=Nothing) # helper function to reduce over collections, essential to not allocate
+_reduce(x) = reduce(promote_my_type, x; init = Nothing) # helper function to reduce over collections, essential to not allocate
 """
 ```julia
     promote_my_type(::Type{T}) where T
@@ -373,13 +377,15 @@ return `promote_my_type(T)`.
 !!! note 
     This is hence a combination of `Base.eltype` and `Base.promote_type` but specialized to only consider numeric types
 """
-promote_my_type(::Type{T}) where T<:Real = T
+promote_my_type(::Type{T}) where {T<:Real} = T
 promote_my_type(::Type{Any}) = throw(AnyTypeError())
 promote_my_type(::Type{Real}) = throw(RealTypeError())
-promote_my_type(::Type{T}, ::Type{Nothing}) where T<:Real = T
-promote_my_type(::Type{Nothing}, ::Type{T}) where T<:Real = T
-promote_my_type(::Type{T1}, ::Type{T2}) where {T1,T2} = promote_my_type(promote_type(promote_my_type(T1),promote_my_type(T2)))
-promote_my_type(x::T1, y::T2) where {T1,T2} = promote_my_type(promote_my_type(x), promote_my_type(y))
+promote_my_type(::Type{T}, ::Type{Nothing}) where {T<:Real} = T
+promote_my_type(::Type{Nothing}, ::Type{T}) where {T<:Real} = T
+promote_my_type(::Type{T1}, ::Type{T2}) where {T1,T2} =
+    promote_my_type(promote_type(promote_my_type(T1), promote_my_type(T2)))
+promote_my_type(x::T1, y::T2) where {T1,T2} =
+    promote_my_type(promote_my_type(x), promote_my_type(y))
 promote_my_type(::Type{T1}, x::T2) where {T1,T2} = promote_my_type(T1, promote_my_type(x))
 promote_my_type(x::Tuple) = _reduce(x)
 promote_my_type(::Type{NTuple{N,T}}) where {N,T} = promote_my_type(T)
@@ -387,20 +393,20 @@ promote_my_type(::NTuple{N,T}) where {N,T<:Real} = promote_my_type(T)
 promote_my_type(x::Dict{K,V}) where {K,V} = _reduce(values(x))
 promote_my_type(x::Dict{K,V}) where {K,V<:Real} = V === Real ? _reduce(values(x)) : V
 promote_my_type(::Type{Dict{K,V}}) where {K,V} = promote_my_type(V)
-promote_my_type(::V) where V<:noADTypes = Nothing
-promote_my_type(::Type{V}) where V<:noADTypes = Nothing
+promote_my_type(::V) where {V<:noADTypes} = Nothing
+promote_my_type(::Type{V}) where {V<:noADTypes} = Nothing
 promote_my_type(::X) where {V<:noADTypes,X<:AbstractArray{V}} = Nothing
-promote_my_type(::Type{AbstractArray{T}}) where T = promote_my_type(T)
+promote_my_type(::Type{AbstractArray{T}}) where {T} = promote_my_type(T)
 promote_my_type(x::AbstractArray) = _reduce(x) # handles AbstractArray{Any} correctly
-function promote_my_type(x::X) where {V<:Real,X<:AbstractArray{V}} 
+function promote_my_type(x::X) where {V<:Real,X<:AbstractArray{V}}
     if V === Real || typeof(V) === UnionAll # handle non-specific eltypes
         return _reduce(x)
-    else 
+    else
         return V # eltype if all are same types
     end
 end
 
-function promote_my_type(x::T) where T
+function promote_my_type(x::T) where {T}
     if T <: Real
         return promote_type(T)
     elseif x === DataType # isstructtype(DataType) = true. Structs may contain DataTypes as fields
@@ -412,13 +418,13 @@ function promote_my_type(x::T) where T
     end
 end
 
-@generated function promote_my_type_struct(x::T) where T
+@generated function promote_my_type_struct(x::T) where {T}
     args = Expr(:tuple)# wrap in tuple for instanced of a single or no args
     fldnames = fieldnames(T)
     for n in fldnames
         push!(args.args, :(promote_my_type(getfield(x, $(QuoteNode(n))))))
     end
-    return Expr(:call, :_reduce, args) 
+    return Expr(:call, :_reduce, args)
 end
 
 export pvalue, nested_pvalue, promote_common_dual_type, promote_my_type
