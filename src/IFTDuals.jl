@@ -2,6 +2,7 @@ module IFTDuals
 
 import ForwardDiff: Tag, Dual, Partials, partials, value, order, tagtype, valtype, npartials, derivative, jacobian!
 import LinearAlgebra: lu!, lu, LU, checksquare, ldiv!, ldiv
+import Base: eltype
 # import DifferentiationInterface: derivative, jacobian, AutoForwardDiff, Constant
 
 # const AFD = AutoForwardDiff() # Alias for AutoForwardDiff

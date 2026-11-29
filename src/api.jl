@@ -95,9 +95,10 @@ mutable struct IFTObject{
         validate_args(check_args, y, f, neg_J, BK_buff)
         tag_is_mixed isa Bool || throw(ArgumentError("tag_is_mixed is expected to be a Bool"))
         #always use tag_is_mixed = false if first order even if user says otherwise
-        new{order(DT) !== 1 & tag_is_mixed,DT,TY,TF,TJ,TB}(y, f, neg_J, BK_buff)
+        new{(order(DT) !== 1) & tag_is_mixed,DT,TY,TF,TJ,TB}(y, f, neg_J, BK_buff)
     end
 end
+eltype(::IFTObject{<:Any,DT}) where DT = DT
 IFTObject(
     ::Val{tag_is_mixed},
     y::TY,
@@ -123,15 +124,15 @@ function IFTObject(
 )
     eltype(y) isa Dual && throw(ArgumentError("Input y cannot be a Dual.")) # pre-empt
     # perform some check first
-    der_order, DT, tag_is_mixed = check_tags(tag_is_mixed, DT, args)
+    der_order, DT, tag_is_mixed_ = check_tags(tag_is_mixed, DT, args)
     # Now diff
     der_order == 0 && return y # No differentiation needed
-    is_inplace(inplace) || (isnothing(Fbuff) || (inplace = Val(true))) # in case a buffer is provided, but user did not set inplace to true
-    neg_J = get_neg_J(inplace, use_static, neg_J, y, f, args_primal, Fbuff)
+    inplace_ =  (is_inplace(inplace) || !isnothing(Fbuff)) ? Val(true) : Val(false)  # in case a buffer is provided, but user did not set inplace to true
+    neg_J = get_neg_J(inplace_, use_static, neg_J, y, f, args_primal, Fbuff)
     BK_buff = construct_BK_buff(use_static, DT, neg_J)
     IFTObject(
-        tag_is_mixed,
-        is_inplace(inplace) ? IFTStruct(y, DT) : y isa AbstractVector ? DT.(y) : DT(y),
+        tag_is_mixed_,
+        is_inplace(inplace_) ? IFTStruct(y, DT) : y isa AbstractVector ? DT.(y) : DT(y),
         f,
         neg_J,
         BK_buff,
@@ -234,9 +235,8 @@ end
 function get_subarr(BK_buff::Array{T,N}, parts_arr::AbstractArray{T,NP}) where {T,N,NP}
     N < NP && throw(error("Oops"))
     s = size(parts_arr)
-    BK = Base.unsafe_wrap(Array{T,NP}, pointer(BK_buff), s; own = false) # basically @view BK_buff[relevant_size...] but without intermediate objects. 
-    Base.copyto!(BK, parts_arr)
-    return BK
+    copyto!(Base.IndexLinear(),BK_buff,Base.IndexStyle(parts_arr),parts_arr)  
+    return s == size(BK_buff) ? BK_buff : reshape(view(BK_buff,1:prod(s)),s)
 end
 
 get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) =

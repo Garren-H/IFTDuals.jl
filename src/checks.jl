@@ -10,17 +10,9 @@ function check_mixed_tags_and_return_order(x)
     return der_order, et, tag_is_mixed
 end
 
-function check_if_mixed_tag(et::Type{<:Dual})
-    N = npartials(et)
-    Tf = tagtype(et).parameters[1] # function signature in tag type
-    tag_is_mixed = Val(false)
-    while et <: Dual
-        N === npartials(et) || (tag_is_mixed = Val(true); break)
-        Tf === tagtype(et).parameters[1] || (tag_is_mixed = Val(true); break) # Only check if function signature in tag types differ. Second argument is value type, which may differ in nested duals
-        et = valtype(et)
-    end
-    return tag_is_mixed
-end
+ftype(::Type{<:Dual{<:Tag{F}}}) where F = F
+check_if_mixed_tag(::Type{<:Dual}) = Val(false)
+check_if_mixed_tag(::Type{<:Dual{<:Tag{F},V,N}}) where {F,V<:Dual,N} = ((N === npartials(V)) && F === ftype(V)) ? check_if_mixed_tag(V) : Val(true) 
 
 check_tags(::Val{nothing}, ::Nothing, args) = check_mixed_tags_and_return_order(args)
 check_tags(::Val{nothing}, ::Type{DT}, args) where {DT<:Dual} =

@@ -1,0 +1,15 @@
+indent = 4
+margin = 100
+annotate_untyped_fields_with_any = false
+normalize_line_endings = "unix"
+remove_extra_newlines = true
+surround_whereop_typeparameters = true
+variable_call_indent = ["Dict"]
+whitespace_in_kwargs = true
+whitespace_ops_in_indices = true
+yas_style_nesting = true
+align_assignment = true
+align_struct_field = true
+align_conditional = true
+align_pair_arrow = true
+always_for_in = "nothing" 

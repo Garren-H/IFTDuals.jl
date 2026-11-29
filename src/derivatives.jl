@@ -7,7 +7,8 @@ function solve_and_restructure(BK_buff::Union{T,AbstractArray{T}},neg_J::T) wher
     end
 end
 
-function solve_and_restructure(BK_buff::Array{T},neg_J::LU{T}) where T<:Number
+solve_and_restructure(BK_buff::AbstractVector{T},neg_J::LU{T}) where T<:Number = ldiv!(neg_J,BK_buff) # all parts is 1, so we just solve
+function solve_and_restructure(BK_buff::AbstractArray{T},neg_J::LU{T}) where T<:Number
     s = size(BK_buff)
     BK_reshape = transpose(reshape(BK_buff,(prod(Base.front(s)),Base.last(s)))) # reshape into Nparts × N_funcs and then transpose
     ldiv!(neg_J,BK_reshape)
@@ -45,10 +46,11 @@ end
 getBNi(IFTObj::IFTObject,args,fB::FB) where FB = getBNi(IFTObj.y,IFTObj.f,args,fB)
 # handle both in-place and out-of-place functions
 function getBNi(y::IFTStruct,f!::F,args,fB::FB) where {F,FB}
-    f!(y.F,fB(y.y),fB(args))
-    return fB(y.F)
+    FF = fB(y.F)
+    f!(FF,fB(y.y),args)
+    return FF
 end
-getBNi(y::Union{<:Dual,AbstractVector{<:Dual}},f::F,args,fB::FB) where {F,FB} = f(fB(y),fB(args))
+getBNi(y::Union{<:Dual,AbstractVector{<:Dual}},f::F,args,fB::FB) where {F,FB} = f(fB(y),args)
 
 """
 ```julia
@@ -58,7 +60,7 @@ Recursively applies the implicit function theorem for the symmetric-tag case to 
 """
 function ift_recursive(IFTObj::IFTObject{false}, args, ::Type{<:Dual{<:Any,V}}, fY::FY=identity) where {V,FY}
     if V<:Dual # recursion
-        ift_recursive(IFTObj, args, V, pvalue ∘ fY) # recursive make_dual
+        ift_recursive(IFTObj, pvalue(args), V, pvalue ∘ fY) # recursive make_dual
         seed_symm(IFTObj,fY) # seed symmetrically
         BNi = getBNi(IFTObj,args,fY) 
         return ift_(IFTObj, BNi, fY) # next order IFT and return Dual
@@ -128,19 +130,19 @@ For a given order of differentiation with mixed tags, recursively computes all d
 """
 function ift_(IFTObj::IFTObject{true}, args, BNi::Union{Dual{<:Any,V},AbstractArray{<:Dual{<:Any,V}}}, fY::FY, fB::FB) where {V,FB,FY}
     if V<:Dual # Recursion
-        ift_(IFTObj, args, pvalue(BNi), fY, pvalue∘fB) # returns the partials.value field with all fields solved. 
-        fB = solve_partials_value(IFTObj, args, BNi, fY, fB)  
+        ift_(IFTObj, pvalue(args), pvalue(BNi), fY, pvalue∘fB) # solves partials.value field 
+        fB = solve_partials_value(IFTObj, args, BNi, fY, fB) # solves partials.value field  
         BNi = fB(getBNi(IFTObj,args,fY)) # Evaluate at the new dual and perform
-        return ift_(IFTObj, args, extract_partials(BNi), fY, extract_partials ∘ fB)
+        return ift_(IFTObj, args, extract_partials(BNi), fY, extract_partials ∘ fB) # solves partials.partials fields
     end
     return solve_partials(IFTObj,BNi,fB∘fY) 
 end
 function ift_recursive(IFTObj::IFTObject{true}, args, ::Type{<:Dual{<:Any,V}}, fY::FY=identity) where {V,FY}
     if V <: Dual # recursion
-        ift_recursive(IFTObj, args, V, pvalue∘fY) # get previous values first
-        fB = solve_partials_value(IFTObj, args, fY, identity)
+        ift_recursive(IFTObj, pvalue(args), V, pvalue∘fY) # solves value field
+        fB = solve_partials_value(IFTObj, args, fY, identity) # solves partials.value fields
         BNi = fB(getBNi(IFTObj,args,fY))
-        return ift_(IFTObj, args, extract_partials(BNi), fY, extract_partials∘fB)
+        return ift_(IFTObj, args, extract_partials(BNi), fY, extract_partials∘fB) # solves partials.partials fields
     end
     # First order dual
     BNi = getBNi(IFTObj,args,fY)
@@ -207,7 +209,7 @@ function ift(y::Union{Number,AbstractVector{<:Number}},
     )
     IFTObj = IFTObject(y,f,args,args_primal;neg_J=neg_J,Fbuff=Fbuff,DT=DT,tag_is_mixed=tag_is_mixed,inplace=inplace,use_static=use_static,check_args=check_args)
     IFTObj === y && return y # no duals
-    DT_ = typeof(IFTObj).parameters[2]
+    DT_ = eltype(IFTObj)
     args_ = args_needs_promotion ? promote_common_dual_type(args, DT_) : args
     ift_recursive(IFTObj,args_,DT_)
     return extract_y(IFTObj)
