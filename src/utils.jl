@@ -36,7 +36,7 @@ eval_composed(f::Tuple, x) = eval_composed(outer_f(f), inner_f(f)(x))
 ∘(f1::Function, f2::ComposedF) = ComposedF((f1, f2.f...))
 ∘(f1::ComposedF, f2::Function) = ComposedF((f1.f..., f2))
 ∘(f1::ComposedF, f2::ComposedF) = ComposedF((f1.f..., f2.f...))
-# curb ambigiouty
+# Cure composition ambiguity.
 ∘(::typeof(identity), ::typeof(identity)) = identity
 ∘(f::ComposedF, ::typeof(identity)) = f
 ∘(::typeof(identity), f::ComposedF) = f
@@ -44,7 +44,7 @@ eval_composed(f::Tuple, x) = eval_composed(outer_f(f), inner_f(f)(x))
 unwrap_function(f::Function) = f
 unwrap_function(f::ComposedF) = f.f
 
-# skip partials with naprtials == 1
+# Skip partial dimensions with npartials == 1.
 get_partials_dims(::Type{<:Dual{<:Any,<:Number,N}}) where {N} = (N,)
 get_partials_dims(::Type{<:Dual{<:Any,<:Number,1}}) = ()
 get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_dims(V)..., N)
@@ -99,7 +99,7 @@ needs_promotion(V1::Type, V2::Type{<:Dual}) = has_duals_type(V1) && (V1 != V2)
     pvalue(x::V) where V
     pvalue(::Type{V}) where V
 ```
-Extracts the value field of Duals contained within generic data structures. `pvalue(x::V)` return `ForwardDiff.value(x)`, and
+Extracts the value field of Duals contained within generic data structures. `pvalue(x::V)` returns `ForwardDiff.value(x)`, and
 `pvalue(::Type{V})` returns `ForwardDiff.valtype(V)`. For structures containing multiple types (e.g. Tuples, Structs, Arrays of 
 structs, Dicts) it loops through all fields/entries in the data structure and performs `pvalue` on each entry. For custom structs it 
 is recommended to provide your own method for `pvalue` which only applies pvalue to the fields which may contain Duals.

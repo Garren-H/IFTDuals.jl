@@ -41,7 +41,7 @@ end
 ```julia
     update_dual(IFTObj::IFTObject,val::Union{Number,AbstractArray{<:Number}},f::F) where {F}
 ```
-Update duals in-place by assigning solved directional derivatives into the appropriate field of the Dual structure. The function `f` (composed chain of `pvalue`/`extract_partials`) determines which nested field to update. Removes the need to allocate new arrays or create wrapper type arrays to store these entries.
+Updates the appropriate field of the stored Dual structure by assigning solved directional derivatives. The composed function chain `f` determines the nested field. Mutable solution arrays are updated in place; immutable scalar and StaticArray cases return a reconstructed Dual or object.
 """
 Base.@propagate_inbounds function update_dual(
     IFTObj::T,
@@ -129,7 +129,7 @@ Base.@propagate_inbounds update_dual_(
     ::typeof(extract_partials),
     idx::Tuple,
 ) where {V<:Dual,DT<:Dual{<:Any,V,1}} =
-    DT(y.value, Partials{1,V}((update_dual_(y.partials[1], val, outer_f(f), idx),))) # avoids method ambiguity, so we split from above case. Ideally should've been for val::Union{<:Numbe,AbstractArray{<:Number}} if N === 1
+    DT(y.value, Partials{1,V}((update_dual_(y.partials[1], val, outer_f(f), idx),))) # avoids method ambiguity, so we split from above case. Ideally this would use val::Union{<:Number,AbstractArray{<:Number}} for N === 1
 Base.@propagate_inbounds function update_dual_(
     y::DT,
     val::AbstractArray{<:Number},

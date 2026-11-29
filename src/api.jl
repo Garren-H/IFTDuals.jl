@@ -2,7 +2,7 @@
 ```julia
     IFTStruct{Y<:AbstractVector{<:Dual},F<:AbstractVector{<:Dual}}
 ```
-Struct to help identify cases of inplace functions and store this buffer to be reused across evaluations. 
+Stores `y` and `F` for an in-place implicit function `f!(F, y, args)`. `y` and `F` use the target Dual type and are reused throughout differentiation.
 """
 struct IFTStruct{Y<:AbstractVector{<:Dual},TF<:AbstractVector{<:Dual}}
     y::Y
@@ -73,6 +73,32 @@ function validate_args(
     end
 end
 
+"""
+```julia
+    IFTObject(y, f, args, args_primal; neg_J=nothing, Fbuff=nothing, DT=nothing,
+              tag_is_mixed=Val(nothing), inplace=Val(false), use_static=Val(false),
+              check_args=Val(true))
+    IFTObject(Val(tag_is_mixed), y, f, neg_J, BK_buff, check_args=Val(true))
+```
+Stores reusable primal, target-Dual, Jacobian, and work-buffer data for repeated implicit differentiation calls. Construct once, then call `ift(IFTObj, args)` as the public direct-reuse interface.
+
+The convenience constructor accepts:
+- `y::Union{Number,AbstractVector{<:Number}}`: primal solution of `f(y, args_primal) = 0`.
+- `f`: out-of-place `f(y, args)` or in-place `f!(F, y, args)` implicit function.
+- `args`: differentiated arguments used to detect the target Dual type and differentiation structure.
+- `args_primal`: primal values of `args`, normally obtained once with `nested_pvalue(args)`.
+- `neg_J=nothing`: optionally supply `-∂f/∂y`. An `AbstractMatrix` is factorized internally; a scalar or existing LU factorization is reused.
+- `Fbuff=nothing`: primal in-place work buffer. Used only to compute the Jacobian for an in-place function. Supplying it automatically selects inplace mode. If `neg_J` is supplied, `Fbuff` is not needed, but `inplace=Val(true)` must be set explicitly for an in-place `f`.
+- `DT=nothing`: target Dual type. If omitted, inferred from `args`.
+- `tag_is_mixed=Val(nothing)`: differentiation-tag structure. Use `Val(false)` only if partial symmetry is guaranteed; otherwise unexpected behavior may result without an error.
+- `inplace=Val(false)`: use `Val(true)` for `f!(F, y, args)`.
+- `use_static=Val(false)`: request StaticArrays-compatible Dual buffer construction.
+- `check_args=Val(true)`: validate constructor inputs against supported types and sizes. `Val(false)` skips validation and may cause unintended behavior.
+
+The low-level constructor accepts the precomputed `y`, `f`, `neg_J`, and solve buffer `BK_buff`. A `Val`-wrapped mixed-tag flag is first and `check_args` is last. For vector `y`, `BK_buff` is a vector of length `length(y)` if all partial dimensions have size 1; otherwise it is an `Array` with dimensions `(N_inner..., N_outer..., length(y))`, omitting partial dimensions of size 1. For scalar `y`, `BK_buff` is `nothing` if all partial dimensions have size 1; otherwise it is an `Array` with dimensions `(N_inner..., N_outer...)`. For `use_static=Val(true)`, `BK_buff` is expected to be a compatible StaticArray.
+
+StaticArrays are used for solve steps only when `use_static=Val(true)`. This requires static-compatible `y`; for inplace functions, `y` and `F` must also be static-compatible.
+"""
 struct IFTObject{
     tag_is_mixed,
     DT<:Dual, # resulting dual
@@ -243,7 +269,7 @@ function construct_BK_buff(
 end
 
 function get_subarr(BK_buff::Array{T,N}, parts_arr::AbstractArray{T,NP}) where {T,N,NP}
-    N < NP && throw(error("Oops"))
+    N < NP && throw(DimensionMismatch("Partial-array dimensions exceed solve-buffer dimensions"))
     s = size(parts_arr)
     copyto!(Base.IndexLinear(), BK_buff, Base.IndexStyle(parts_arr), parts_arr)
     return s == size(BK_buff) ? BK_buff : reshape(view(BK_buff, 1:prod(s)), s)
@@ -255,3 +281,5 @@ get_subarr(::IFTObject, parts::Number) = parts # no need to store in arr
 extract_y(IFTObj::IFTObject) = extract_y(IFTObj.y)
 extract_y(y::IFTStruct) = y.y
 extract_y(y) = y
+
+export IFTObject

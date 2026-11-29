@@ -52,9 +52,7 @@ _setindex_nestedpvalue(x::DT, val) where {DT<:Dual} =
 ```julia
     PartialsArray{T,N,V} <: AbstractArray{T,N}
 ```
-Wrapper for Duals (Scalar with multiple partials) or AbstractVector of Duals (one or multiple partials) to extract the partials fields as 
-an AbstractArray without allocating new arrays. For the Scalar case, we return a AbstractVector, where each entry corresponds to a partial.
-For a Vector of Duals with a single partial we return an AbstractVector. For a Vector of Duals with multiple partials we return an AbstractMatrix, where each row corresponds to a Dual and each column to a partial.
+Wraps scalar or array-valued Duals to expose partial fields as an allocation-free `AbstractArray`. For a scalar Dual, dimensions are `(N,)`. For an array of Duals with one partial, dimensions match `size(vec)`. For multiple partials, dimensions are `(N, size(vec)...)`: the first index selects the partial and remaining indices select array elements.
 """
 struct PartialsArray{T,N,V} <: AbstractArray{T,N} # <: AbstractVecOrMat{T}
     vec::V
