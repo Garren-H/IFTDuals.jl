@@ -73,7 +73,7 @@ function validate_args(
     end
 end
 
-mutable struct IFTObject{
+struct IFTObject{
     tag_is_mixed,
     DT<:Dual, # resulting dual
     TY<:ValidYIFT{DT}, # in scalar case we may build each time instead of preallocated vector. 
@@ -82,9 +82,9 @@ mutable struct IFTObject{
     TB, # we use SArray if static arrays is requested. Otherwise nothing if all scalars and 1 partials in all directions. Otherwise an AbstractArray
 }
     y::TY # resulting dual; needs mutable update for scalars and SVector
-    const f::TF # f(y,args) or f!(F,y,args)
-    const neg_J::TJ # factorization of (-J) or scalar
-    const BK_buff::TB # storage container for solves
+    f::TF # f(y,args) or f!(F,y,args)
+    neg_J::TJ # factorization of (-J) or scalar
+    BK_buff::TB # storage container for solves
     function IFTObject{tag_is_mixed,DT,TY,TF,TJ,TB}(
         y::TY,
         f::TF,
@@ -97,8 +97,18 @@ mutable struct IFTObject{
         #always use tag_is_mixed = false if first order even if user says otherwise
         new{(order(DT) !== 1) & tag_is_mixed,DT,TY,TF,TJ,TB}(y, f, neg_J, BK_buff)
     end
+    function IFTObject{tag_is_mixed,DT,TY,TF,TJ,TB}(
+        IFTObj::IFTObject{tag_is_mixed,DT,TY,TF,TJ,TB},
+        y::TY,
+    ) where {tag_is_mixed,DT,TY,TF,TJ,TB}
+        if ismutable(y)
+            IFTObj
+        else
+            new{tag_is_mixed,DT,TY,TF,TJ,TB}(y, IFTObj.f, IFTObj.neg_J, IFTObj.BK_buff)
+        end
+    end
 end
-eltype(::IFTObject{<:Any,DT}) where DT = DT
+eltype(::IFTObject{<:Any,DT}) where {DT} = DT
 IFTObject(
     ::Val{tag_is_mixed},
     y::TY,
@@ -127,7 +137,7 @@ function IFTObject(
     der_order, DT, tag_is_mixed_ = check_tags(tag_is_mixed, DT, args)
     # Now diff
     der_order == 0 && return y # No differentiation needed
-    inplace_ =  (is_inplace(inplace) || !isnothing(Fbuff)) ? Val(true) : Val(false)  # in case a buffer is provided, but user did not set inplace to true
+    inplace_ = (is_inplace(inplace) || !isnothing(Fbuff)) ? Val(true) : Val(false)  # in case a buffer is provided, but user did not set inplace to true
     neg_J = get_neg_J(inplace_, use_static, neg_J, y, f, args_primal, Fbuff)
     BK_buff = construct_BK_buff(use_static, DT, neg_J)
     IFTObject(
@@ -235,12 +245,11 @@ end
 function get_subarr(BK_buff::Array{T,N}, parts_arr::AbstractArray{T,NP}) where {T,N,NP}
     N < NP && throw(error("Oops"))
     s = size(parts_arr)
-    copyto!(Base.IndexLinear(),BK_buff,Base.IndexStyle(parts_arr),parts_arr)  
-    return s == size(BK_buff) ? BK_buff : reshape(view(BK_buff,1:prod(s)),s)
+    copyto!(Base.IndexLinear(), BK_buff, Base.IndexStyle(parts_arr), parts_arr)
+    return s == size(BK_buff) ? BK_buff : reshape(view(BK_buff, 1:prod(s)), s)
 end
 
-get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) =
-    get_subarr(IFTObj.BK_buff, parts)
+get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) = get_subarr(IFTObj.BK_buff, parts)
 get_subarr(::IFTObject, parts::Number) = parts # no need to store in arr
 
 extract_y(IFTObj::IFTObject) = extract_y(IFTObj.y)

@@ -44,16 +44,13 @@ end
 Update duals in-place by assigning solved directional derivatives into the appropriate field of the Dual structure. The function `f` (composed chain of `pvalue`/`extract_partials`) determines which nested field to update. Removes the need to allocate new arrays or create wrapper type arrays to store these entries.
 """
 Base.@propagate_inbounds function update_dual(
-    IFTObj::IFTObject,
+    IFTObj::T,
     val::Union{Number,AbstractArray{<:Number}},
     f::F,
-) where {F}
+) where {F,T<:IFTObject}
     ff = unwrap_function(f)
     y = update_dual(IFTObj.y, val, ff)
-    if !ismutable(y) # scalars, static arrays and other immutable types
-        IFTObj.y = y
-    end
-    nothing
+    return T(IFTObj, y)
 end
 Base.@propagate_inbounds update_dual(
     y::Dual,
@@ -61,7 +58,7 @@ Base.@propagate_inbounds update_dual(
     f::F,
 ) where {F} = update_dual_(y, val, f, ())
 Base.@propagate_inbounds update_dual(y::IFTStruct, val::AbstractArray{<:Number}, f::F) where {F} =
-    update_dual(y.y, val, f)
+    IFTStruct(update_dual(y.y, val, f), y.F)
 Base.@propagate_inbounds function update_dual(
     y::AbstractVector{<:Dual},
     val::AbstractArray{<:Number},
@@ -156,16 +153,13 @@ end
 ```
 Seed duals in-place for the symmetric-tag case by copying `value.partials` into `partials.value`. The function `f` determines the current nesting level to seed at. This avoids redundant IFT solves when tags are identical across Dual layers.
 """
-Base.@propagate_inbounds function seed_symm(IFTObj::IFTObject, f::F) where {F}
+function seed_symm(IFTObj::T, f::F) where {F,T<:IFTObject}
     ff = unwrap_function(f)
     y = seed_symm(IFTObj.y, ff)
-    if !ismutable(y) # scalars staticarrays and other immutable objects
-        IFTObj.y = y
-    end
-    return nothing
+    return T(IFTObj, y)
 end
 seed_symm(y::Dual, f::F) where {F} = seed_symm_(y, f)
-seed_symm(y::IFTStruct, f::F) where {F} = seed_symm(y.y, f)
+seed_symm(y::IFTStruct, f::F) where {F} = IFTStruct(seed_symm(y.y, f), y.F)
 function seed_symm(y::AbstractVector{<:Dual}, f::F) where {F}
     @inbounds for i in eachindex(y)
         y[i] = seed_symm_(y[i], f)
@@ -217,21 +211,18 @@ Check for and apply symmetric seeding of mixed-tag duals. Walks the nested Dual 
 
 Returns `(x, new_f, seeded::Bool, needs_solve::Bool)` where `seeded` indicates if any symmetric seeding was applied and `needs_solve` indicates if further `partials.value` solves are still needed at deeper levels.
 """
-function seed_mixed(IFTObj::IFTObject{<:Any,DT}, f::F) where {DT<:Dual,F} # entry point
+function seed_mixed(IFTObj::T, f::F) where {DT<:Dual,F,T<:IFTObject{<:Any,DT}} # entry point
     ff = unwrap_function(f)
     V = get_correct_type(DT, ff)
     if is_symm(V)
         y = seed_mixed(IFTObj.y, ff)
-        if !ismutable(y)
-            IFTObj.y = y
-        end
-        needs_additional_solve(V)
-    else# no seeding can be done
-        f, false, false
+        T(IFTObj, y), needs_additional_solve(V)
+    else # no seeding can be done
+        IFTObj, (f, false, false)
     end
 end
 seed_mixed(y::Dual, f::F) where {F} = seed_mixed_(y, f)
-seed_mixed(y::IFTStruct, f::F) where {F} = seed_mixed(y.y, f)
+seed_mixed(y::IFTStruct, f::F) where {F} = IFTStruct(seed_mixed(y.y, f), y.F)
 function seed_mixed(y::AbstractVector{<:Dual}, f::F) where {F}
     @inbounds for i in eachindex(y)
         y[i] = seed_mixed_(y[i], f)
