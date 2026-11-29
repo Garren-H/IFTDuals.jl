@@ -28,6 +28,8 @@ end
 grad = second_derivative(get_y, AutoForwardDiff(), θ) # use existing interfaces to compute derivatives 
 ```
 
+Custom ForwardDiff configurations can reuse primal solve data by constructing an `IFTObject` once and passing updated Dual arguments to `ift(IFTObj, args)` on every chunk or vector-mode evaluation. This avoids repeating the primal solve and Jacobian factorization. See [Advanced Usage](https://garren-h.github.io/IFTDuals.jl/UserGuide/advanced.html).
+
 ## Alternatives
 [ImplicitDifferentiation.jl](https://github.com/JuliaDecisionFocusedLearning/ImplicitDifferentiation.jl) is a different Julia package which provides the functionality to compute **first order** derivatives implicitly using any AD backend. 
 

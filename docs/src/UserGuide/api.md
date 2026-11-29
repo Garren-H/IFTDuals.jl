@@ -9,6 +9,13 @@ The `ift` function is the core function for computing higher-order derivatives. 
 
 The `ift` function has several optional keyword arguments to optimize performance in specific scenarios. These are described in detail in the [Advanced Usage](@ref) section of the user guide.
 
+### Reusable implicit differentiation object
+```@docs
+IFTObject
+```
+
+`IFTObject` stores the primal solution data, target-Dual state, Jacobian factorization, and reusable solve buffers. Construct it once with `IFTObject(y, f, args, args_primal)`, then reuse it through `ift(IFTObj, args)`.
+
 ### Utility functions
 ```@docs
 pvalue
