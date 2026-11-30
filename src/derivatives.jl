@@ -28,23 +28,6 @@ function solve_ift(IFTObj::IFTObject, BNi::Union{Number,AbstractArray{<:Number}}
     return solve_and_restructure(BK_buff, neg_J)
 end
 
-"""
-```julia
-    ift_(IFTObj::IFTObject, BNi::Union{Dual{<:Any,V},AbstractArray{<:Dual{<:Any,V}}}, fB::FB) where {V,FB}
-```
-For a given order of differentiation, recursively extracts partials from `BNi`, solves for the directional derivatives using the implicit function theorem, and reconstructs the appropriate `ForwardDiff.Dual` structure. `fB` is a composed function chain tracking the current nesting level of partials extraction.
-"""
-function ift_(
-    IFTObj::IFTObject{false},
-    BNi::Union{Dual{<:Any,V},AbstractArray{<:Dual{<:Any,V}}},
-    fB::FB,
-) where {V,FB}
-    if V <: Dual # recursion
-        return ift_(IFTObj, extract_partials(BNi), extract_partials ∘ fB)
-    end
-    return solve_partials(IFTObj, BNi, fB)
-end
-
 getBNi(IFTObj::IFTObject, args, fB::FB) where {FB} = getBNi(IFTObj.y, IFTObj.f, args, fB)
 # handle both in-place and out-of-place functions
 function getBNi(y::IFTStruct, f!::F, args, fB::FB) where {F,FB}
@@ -53,28 +36,6 @@ function getBNi(y::IFTStruct, f!::F, args, fB::FB) where {F,FB}
     return FF
 end
 getBNi(y::Union{<:Dual,AbstractVector{<:Dual}}, f::F, args, fB::FB) where {F,FB} = f(fB(y), args)
-
-"""
-```julia
-    ift_recursive(IFTObj::IFTObject{false}, args, ::Type{DT}, fY::FY=identity) where {DT<:Dual,FY}
-```
-Recursively applies the implicit function theorem for the symmetric-tag case to compute higher-order derivatives. Starting from the innermost Dual level, it evaluates `f` at the current `y`, solves for the directional derivatives using `ift_`, seeds `y` symmetrically via `seed_symm`, and promotes to the next Dual order. `fY` is a composed function chain that extracts the current nesting level from `y` and `args` before evaluation.
-"""
-function ift_recursive(
-    IFTObj::IFTObject{false},
-    args,
-    ::Type{<:Dual{<:Any,V}},
-    fY::FY = identity,
-) where {V,FY}
-    if V <: Dual # recursion
-        IFTObj = ift_recursive(IFTObj, pvalue(args), V, pvalue ∘ fY) # recursive make_dual
-        IFTObj = seed_symm(IFTObj, fY) # seed symmetrically
-        BNi = getBNi(IFTObj, args, fY)
-        return ift_(IFTObj, BNi, fY) # next order IFT and return Dual
-    end
-    BNi = getBNi(IFTObj, args, fY)
-    return ift_(IFTObj, BNi, fY) # first order IFT and return Dual
-end
 
 """
 ```julia
@@ -133,6 +94,45 @@ function solve_partials(
 ) where {FB,FE}
     dyy = solve_ift(IFTObj, fE(BNi)) # solve for partials field
     return update_dual(IFTObj, dyy, extract_partials ∘ fB)
+end
+
+"""
+```julia
+    ift_(IFTObj::IFTObject, BNi::Union{Dual{<:Any,V},AbstractArray{<:Dual{<:Any,V}}}, fB::FB) where {V,FB}
+```
+For a given order of differentiation, recursively extracts partials from `BNi`, solves for the directional derivatives using the implicit function theorem, and reconstructs the appropriate `ForwardDiff.Dual` structure. `fB` is a composed function chain tracking the current nesting level of partials extraction.
+"""
+function ift_(
+    IFTObj::IFTObject{false},
+    BNi::Union{Dual{<:Any,V},AbstractArray{<:Dual{<:Any,V}}},
+    fB::FB,
+) where {V,FB}
+    if V <: Dual # recursion
+        return ift_(IFTObj, extract_partials(BNi), extract_partials ∘ fB)
+    end
+    return solve_partials(IFTObj, BNi, fB)
+end
+
+"""
+```julia
+    ift_recursive(IFTObj::IFTObject{false}, args, ::Type{DT}, fY::FY=identity) where {DT<:Dual,FY}
+```
+Recursively applies the implicit function theorem for the symmetric-tag case to compute higher-order derivatives. Starting from the innermost Dual level, it evaluates `f` at the current `y`, solves for the directional derivatives using `ift_`, seeds `y` symmetrically via `seed_symm`, and promotes to the next Dual order. `fY` is a composed function chain that extracts the current nesting level from `y` and `args` before evaluation.
+"""
+function ift_recursive(
+    IFTObj::IFTObject{false},
+    args,
+    ::Type{<:Dual{<:Any,V}},
+    fY::FY = identity,
+) where {V,FY}
+    if V <: Dual # recursion
+        IFTObj = ift_recursive(IFTObj, pvalue(args), V, pvalue ∘ fY) # recursive make_dual
+        IFTObj = seed_symm(IFTObj, fY) # seed symmetrically
+        BNi = getBNi(IFTObj, args, fY)
+        return ift_(IFTObj, BNi, fY) # next order IFT and return Dual
+    end
+    BNi = getBNi(IFTObj, args, fY)
+    return ift_(IFTObj, BNi, fY) # first order IFT and return Dual
 end
 
 """

@@ -1,3 +1,6 @@
+[![CI](https://github.com/Garren-H/IFTDuals.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/Garren-H/IFTDuals.jl/actions/workflows/CI.yml) 
+
+
 # IFTDuals.jl
 
 IFTDuals.jl is a lightweight Julia package for computing higher order derivatives of a function, $y=g(\theta)$, implicitly defined through the implicit function theorem (IFT) using dual numbers. IFT gives the relationship between $g$ and $\theta$ implicitly through the solution of the equation $f\left(g(\theta\right), \theta) = 0$. This package currently only supports derivatives obtained through [ForwardDiff.jl](https://github.com/JuliaDiff/ForwardDiff.jl)
