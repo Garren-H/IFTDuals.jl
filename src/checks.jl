@@ -10,10 +10,9 @@ function check_mixed_tags_and_return_order(x)
     return der_order, et, tag_is_mixed
 end
 
-ftype(::Type{<:Dual{<:Tag{F}}}) where {F} = F
 check_if_mixed_tag(::Type{<:Dual}) = Val(false)
-check_if_mixed_tag(::Type{<:Dual{<:Tag{F},V,N}}) where {F,V<:Dual,N} =
-    ((N === npartials(V)) && F === ftype(V)) ? check_if_mixed_tag(V) : Val(true)
+check_if_mixed_tag(::Type{DT}) where {V<:Dual,DT<:Dual{<:Any,V}} =
+    is_symm(DT) ? check_if_mixed_tag(V) : Val(true)
 
 check_tags(::Val{nothing}, ::Nothing, args) = check_mixed_tags_and_return_order(args)
 check_tags(::Val{nothing}, ::Type{DT}, args) where {DT<:Dual} =
