@@ -22,6 +22,7 @@ pvalue
 nested_pvalue
 promote_common_dual_type
 promote_my_type
+max_length_buff
 ```
 
 ## Implicit function signature requirements

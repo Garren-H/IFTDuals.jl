@@ -51,7 +51,24 @@ get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_d
 get_partials_dims(::Type{<:Dual{<:Any,V,1}}) where {V<:Dual} = get_partials_dims(V)
 
 """
-Get the maximum length the buffer for solved requires. This can be used to determined whether static arrays should be used for solves
+    max_length_buff(y, DT::Type{<:Dual})
+
+Compute the maximum number of entries required for the solve buffer used by `ift`.
+
+The result is `length(y)` multiplied by the product of the partial dimensions
+of `DT`. Dimensions of size one are omitted by `get_partials_dims`, so scalar
+Duals with only one partial each and vectors whose partial dimensions are all
+one produce the corresponding primal buffer length.
+
+This value can be used to determine whether static arrays are suitable for
+solve buffers.
+
+# Arguments
+- `y::Union{Number,AbstractVector}`: The primal solution or its length.
+- `DT::Type{<:Dual}`: The target ForwardDiff dual type.
+
+# Returns
+The maximum solve-buffer length as an `Int`.
 """
 max_length_buff(y::Union{Number,AbstractVector},::Type{DT}) where DT<:Dual = length(y) * prod(get_partials_dims(DT))
 
