@@ -50,6 +50,11 @@ get_partials_dims(::Type{<:Dual{<:Any,<:Number,1}}) = ()
 get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_dims(V)..., N)
 get_partials_dims(::Type{<:Dual{<:Any,V,1}}) where {V<:Dual} = get_partials_dims(V)
 
+"""
+Get the maximum length the buffer for solved requires. This can be used to determined whether static arrays should be used for solves
+"""
+max_length_buff(y::Union{Number,AbstractVector},::Type{DT}) where DT<:Dual = length(y) * prod(get_partials_dims(DT))
+
 order_greater_than_one(::Type{<:Dual{<:Any,<:Dual}}) = true
 order_greater_than_one(::Type{<:Dual}) = false
 
@@ -427,4 +432,4 @@ end
     return Expr(:call, :_reduce, args)
 end
 
-export pvalue, nested_pvalue, promote_common_dual_type, promote_my_type
+export pvalue, nested_pvalue, promote_common_dual_type, promote_my_type, max_length_buff
