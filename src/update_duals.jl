@@ -195,12 +195,12 @@ get_correct_type(::Type{DT}, f::F) where {DT<:Dual,F<:Function} = pvalue(DT)
 get_correct_type(::Type{DT}, f::F) where {DT<:Dual,F<:Tuple} =
     get_correct_type(pvalue(DT), outer_f(f))
 extract_val(::Val{T}) where {T} = T
-function needs_additional_solve(::Type{<:Dual{<:Any,V}}, f::F = identity) where {V,F}
-    if is_symm(V)
+function needs_additional_solve(::Type{<:Dual{<:Any,V}}, f::F=identity) where {V,F}
+    if is_symm(V) # outer Dual is already symmetric
         needs_additional_solve(V, extract_partials ∘ f)
     else
-        f
-    end, true, order_greater_than_one(V)
+        f, true, order_greater_than_one(V)
+    end
 end
 
 """
