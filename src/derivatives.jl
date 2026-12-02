@@ -63,8 +63,7 @@ function solve_partials_value(
         fB = extract_partials ∘ fB
         BNi = fB(getBNi(IFTObj, args, fY)) # previous BNi is irrelevant since we have seeded some levels previous BNi does not account for these additional seeds added 
     end
-    fE = nested_pvalue ∘ extract_partials
-    return solve_partials(IFTObj, BNi, fB ∘ fY, fE), fB
+    return solve_partials(IFTObj, BNi, fB ∘ fY), fB
 end
 # same as above, but BNi needs to be computed. 
 function solve_partials_value(IFTObj::IFTObject, args, fY::FY, fB::FB) where {FY,FB}
@@ -77,8 +76,7 @@ function solve_partials_value(IFTObj::IFTObject, args, fY::FY, fB::FB) where {FY
         fB = extract_partials ∘ fB
     end
     BNi = fB(getBNi(IFTObj, args, fY))
-    fE = nested_pvalue ∘ extract_partials
-    return solve_partials(IFTObj, BNi, fB ∘ fY, fE), fB
+    return solve_partials(IFTObj, BNi, fB ∘ fY), fB
 end
 """
 ```julia
@@ -90,9 +88,8 @@ function solve_partials(
     IFTObj::IFTObject,
     BNi::Union{Dual,AbstractArray{<:Dual}},
     fB::FB,
-    fE::FE = extract_partials,
-) where {FB,FE}
-    dyy = solve_ift(IFTObj, fE(BNi)) # solve for partials field
+) where {FB}
+    dyy = solve_ift(IFTObj, nested_pvalue(extract_partials((BNi)))) # solve for partials field
     return update_dual(IFTObj, dyy, extract_partials ∘ fB)
 end
 
@@ -149,8 +146,8 @@ function ift_(
     fB::FB,
 ) where {V,FB,FY}
     if V <: Dual # Recursion
-        IFTObj = ift_(IFTObj, pvalue(args), pvalue(BNi), fY, pvalue ∘ fB) # solves partials.value field 
-        IFTObj, fB = solve_partials_value(IFTObj, args, BNi, fY, fB) # solves partials.value field  
+        IFTObj = ift_(IFTObj, args, pvalue(BNi), fY, pvalue ∘ fB) # solves partials.value.value field 
+        IFTObj, fB = solve_partials_value(IFTObj, args, BNi, fY, fB) # solves partials.value.partials field  
         BNi = fB(getBNi(IFTObj, args, fY)) # Evaluate at the new dual and perform
         return ift_(IFTObj, args, extract_partials(BNi), fY, extract_partials ∘ fB) # solves partials.partials fields
     end
@@ -270,7 +267,8 @@ function ift(
 end
 
 function ift(IFTObj::IFTObject{<:Any,DT}, args; args_needs_promotion::Bool = true) where {DT<:Dual}
-    IFTObj = ift_recursive(IFTObj, args_needs_promotion ? promote_common_dual_type(args, DT) : args, DT)
+    IFTObj =
+        ift_recursive(IFTObj, args_needs_promotion ? promote_common_dual_type(args, DT) : args, DT)
     return extract_y(IFTObj)
 end
 
