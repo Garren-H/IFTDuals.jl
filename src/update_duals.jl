@@ -195,11 +195,11 @@ get_correct_type(::Type{DT}, f::F) where {DT<:Dual,F<:Function} = pvalue(DT)
 get_correct_type(::Type{DT}, f::F) where {DT<:Dual,F<:Tuple} =
     get_correct_type(pvalue(DT), outer_f(f))
 extract_val(::Val{T}) where {T} = T
-function needs_additional_solve(::Type{<:Dual{<:Any,V}}, f::F=identity) where {V,F}
+function needs_additional_solve(::Type{<:Dual{<:Any,V}}, fB::FB) where {V,FB}
     if is_symm(V) # outer Dual is already symmetric
-        needs_additional_solve(V, extract_partials ∘ f)
+        needs_additional_solve(V, extract_partials ∘ fB)
     else
-        f, true, order_greater_than_one(V)
+        extract_partials ∘ fB, order_greater_than_one(V), V
     end
 end
 
@@ -211,14 +211,14 @@ Check for and apply symmetric seeding of mixed-tag duals. Walks the nested Dual 
 
 Returns `(x, new_f, seeded::Bool, needs_solve::Bool)` where `seeded` indicates if any symmetric seeding was applied and `needs_solve` indicates if further `partials.value` solves are still needed at deeper levels.
 """
-function seed_mixed(IFTObj::T, f::F) where {DT<:Dual,F,T<:IFTObject{<:Any,DT}} # entry point
-    ff = unwrap_function(f)
+function seed_mixed(IFTObj::T, fY::FY, fB::FB) where {DT<:Dual,FY,FB,T<:IFTObject{<:Any,DT}} # entry point
+    ff = unwrap_function(fB ∘ fY)
     V = get_correct_type(DT, ff)
     if is_symm(V)
         y = seed_mixed(IFTObj.y, ff)
-        T(IFTObj, y), needs_additional_solve(V)
+        (T(IFTObj, y), needs_additional_solve(V, fB)...)
     else # no seeding can be done
-        IFTObj, (f, false, false)
+        IFTObj, fB, true, V
     end
 end
 seed_mixed(y::Dual, f::F) where {F} = seed_mixed_(y, f)

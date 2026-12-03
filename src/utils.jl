@@ -70,7 +70,8 @@ solve buffers.
 # Returns
 The maximum solve-buffer length as an `Int`.
 """
-max_length_buff(y::Union{Number,AbstractVector},::Type{DT}) where DT<:Dual = length(y) * prod(get_partials_dims(DT))
+max_length_buff(y::Union{Number,AbstractVector}, ::Type{DT}) where {DT<:Dual} =
+    length(y) * prod(get_partials_dims(DT))
 
 order_greater_than_one(::Type{<:Dual{<:Any,<:Dual}}) = true
 order_greater_than_one(::Type{<:Dual}) = false

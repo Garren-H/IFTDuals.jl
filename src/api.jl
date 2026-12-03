@@ -121,7 +121,7 @@ struct IFTObject{
         validate_args(check_args, y, f, neg_J, BK_buff)
         tag_is_mixed isa Bool || throw(ArgumentError("tag_is_mixed is expected to be a Bool"))
         #always use tag_is_mixed = false if first order even if user says otherwise
-        new{(order(DT) !== 1) & tag_is_mixed,DT,TY,TF,TJ,TB}(y, f, neg_J, BK_buff)
+        new{tag_is_mixed,DT,TY,TF,TJ,TB}(y, f, neg_J, BK_buff)
     end
     function IFTObject{tag_is_mixed,DT,TY,TF,TJ,TB}(
         IFTObj::IFTObject{tag_is_mixed,DT,TY,TF,TJ,TB},
