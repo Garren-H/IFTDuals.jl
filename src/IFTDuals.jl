@@ -18,5 +18,6 @@ include("abstractarrays.jl")
 include("api.jl")
 include("update_duals.jl")
 include("derivatives.jl")
+include("newtonIFT.jl")
 
 end

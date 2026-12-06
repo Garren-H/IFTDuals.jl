@@ -27,10 +27,12 @@ import IFTDuals:
     IFTObject,
     Dual,
     jacobian!,
-    solve_and_restructure
+    solve_and_restructure,
+    NewtonIFT,
+    leftdiv
 import StaticArrays: SArray, StaticVector, Size, StaticArray, LU, StaticMatrix, MMatrix, \
 import LinearAlgebra: LowerTriangular
-import ForwardDiff: jacobian
+import ForwardDiff: jacobian, order
 
 #checks.jl overloads
 is_valid_BK(::Type{SArray}) = true
@@ -109,5 +111,30 @@ Base.@propagate_inbounds seed_mixed(y::IFTStruct{<:StaticVector}, f::F) where {F
     IFTStruct(seed_mixed(y.y, f), y.F) # remake struct
 Base.@propagate_inbounds seed_mixed(y::S, f::F) where {S<:StaticVector,F} =
     S(seed_mixed_(yy, f) for yy in y)
+
+leftdiv(negJ::LU, F::StaticVector{<:Any,<:Dual}) = negJ \ F
+function NewtonIFT(
+    f!,
+    y::AbstractVector{DT},
+    F::AbstractVector{DT},
+    args,
+    negJ::LU,
+) where {DT<:Dual}
+    for _ in 1:order(DT)
+        f!(F, y, args)
+        # Newton step
+        negΔy = leftdiv(negJ, F)
+        y = y .+ negΔy
+    end
+end
+function NewtonIFT(f, y::StaticVector{DT}, negJ::LU, args) where {DT<:Dual}
+    for _ in 1:order(DT)
+        F = f(y, args)
+        # Newton step
+        negΔy = leftdiv(negJ, F)
+        y = y .+ negΔy
+    end
+    y
+end
 
 end
