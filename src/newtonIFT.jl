@@ -1,5 +1,4 @@
-NewtonIFT(IFTObj::IFTObject{<:Any,DT}, args) where {DT<:Dual} =
-    NewtonIFT(IFTObj.f, IFTObj.y, IFTObj.negJ, args)
+NewtonIFT(IFTObj::IFTObject, args) = NewtonIFT(IFTObj.f, IFTObj.y, IFTObj.neg_J, args)
 NewtonIFT(f::F, y::IFTStruct, negJ, args) where {F} = NewtonIFT(f, y.y, y.F, negJ, args)
 
 function NewtonIFT(f, y::DT, negJ::Number, args) where {DT<:Dual}
