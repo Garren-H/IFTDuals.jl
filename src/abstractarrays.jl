@@ -13,6 +13,7 @@ function PValueArray(vec::V) where {T,N,V<:AbstractArray{T,N}}
     return PValueArray{TT,N,V}(vec)
 end
 Base.size(A::PValueArray) = size(A.vec)
+Base.IndexStyle(A::PValueArray) = Base.IndexStyle(A.vec)
 Base.@propagate_inbounds Base.getindex(A::PValueArray, I...) = pvalue(getindex(A.vec, I...))
 Base.@propagate_inbounds Base.setindex!(
     A::PValueArray{T,N,<:AbstractArray{DT,N}},
@@ -36,6 +37,7 @@ function NestedPValueArray(vec::V) where {T,N,V<:AbstractArray{T,N}}
     return NestedPValueArray{TT,N,V}(vec)
 end
 Base.size(A::NestedPValueArray) = size(A.vec)
+Base.IndexStyle(A::NestedPValueArray) = Base.IndexStyle(A.vec)
 Base.@propagate_inbounds Base.getindex(A::NestedPValueArray, I...) =
     nested_pvalue(getindex(A.vec, I...))
 Base.@propagate_inbounds Base.setindex!(

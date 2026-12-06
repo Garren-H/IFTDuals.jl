@@ -21,13 +21,19 @@ struct ComposedF{F<:Tuple} # ComposedFunction, but stored directly as a tuple.
         new{F}(f)
     end
 end
+Base.show(io::IO, ::MIME"text/plain", f::ComposedF) = println(io, join(f.f, " ∘ "))
 ComposedF(f::ComposedF) = f
 ComposedF(f::F) where {F<:Function} = ComposedF{Tuple{F}}((f,))
 ComposedF(f::F) where {F<:Tuple} = ComposedF{F}(f)
 
 (f::ComposedF)(x) = eval_composed(f.f, x)
+struct Apply end
+(::Apply)(g, acc) = g(acc)
+
+eval_composed(f::Tuple, x) = foldr(Apply(), f; init = x)
 eval_composed(f::Function, x) = f(x)
-eval_composed(f::Tuple, x) = eval_composed(outer_f(f), inner_f(f)(x))
+# eval_composed(::Tuple{}, x) = x
+# eval_composed(f::Tuple, x) = eval_composed(Base.front(f), Base.last(f)(x))
 
 # Local composed function 
 ∘(f::Function, ::typeof(identity)) = f
@@ -86,7 +92,7 @@ order_greater_than_one(::Type{<:Dual}) = false
 ```
 Extracts partial derivatives from `ForwardDiff.Dual` numbers. For scalar Duals with a single partial (`N==1`), returns the partial value directly. For scalar Duals with multiple partials or arrays of Duals, returns a [`PartialsArray`](@ref) wrapper for allocation-free access. When an index `idx` is provided, extracts the `idx`-th partial derivative
 """
-extract_partials(x::Dual{T,V,1}) where {T,V} = @inbounds x.partials[1] # single partial with scalar - return a scalar
+extract_partials(x::Dual{<:Any,<:Any,1}) = @inbounds x.partials[1] # single partial with scalar - return a scalar
 Base.@propagate_inbounds extract_partials(x::Dual, idx::Integer) = x.partials[idx]
 extract_partials(x::Dual) = PartialsArray(x) # wrap to extract partials
 extract_partials(x::AbstractArray{<:Dual}) = PartialsArray(x) # wrap to extract partials

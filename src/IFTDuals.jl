@@ -16,7 +16,7 @@ include("checks.jl")
 include("utils.jl")
 include("abstractarrays.jl")
 include("api.jl")
-include("derivatives.jl")
 include("update_duals.jl")
+include("derivatives.jl")
 
 end

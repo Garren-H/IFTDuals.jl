@@ -269,10 +269,12 @@ function construct_BK_buff(
 end
 
 function get_subarr(BK_buff::Array{T,N}, parts_arr::AbstractArray{T,NP}) where {T,N,NP}
-    N < NP && throw(DimensionMismatch("Partial-array dimensions exceed solve-buffer dimensions"))
     s = size(parts_arr)
-    copyto!(Base.IndexLinear(), BK_buff, Base.IndexStyle(parts_arr), parts_arr)
-    return s == size(BK_buff) ? BK_buff : reshape(view(BK_buff, 1:prod(s)), s)
+    l = prod(s)
+    (N < NP || length(BK_buff) < l) &&
+        throw(DimensionMismatch("Partial-array dimensions exceed solve-buffer dimensions"))
+    @inbounds copyto!(Base.IndexLinear(), BK_buff, Base.IndexStyle(parts_arr), parts_arr)
+    return reshape(view(BK_buff, Base.OneTo(l)), s)
 end
 
 get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) = get_subarr(IFTObj.BK_buff, parts)

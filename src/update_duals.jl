@@ -211,15 +211,9 @@ Check for and apply symmetric seeding of mixed-tag duals. Walks the nested Dual 
 
 Returns `(x, new_f, seeded::Bool, needs_solve::Bool)` where `seeded` indicates if any symmetric seeding was applied and `needs_solve` indicates if further `partials.value` solves are still needed at deeper levels.
 """
-function seed_mixed(IFTObj::T, fY::FY, fB::FB) where {DT<:Dual,FY,FB,T<:IFTObject{<:Any,DT}} # entry point
-    ff = unwrap_function(fB ∘ fY)
-    V = get_correct_type(DT, ff)
-    if is_symm(V)
-        y = seed_mixed(IFTObj.y, ff)
-        (T(IFTObj, y), needs_additional_solve(V, fB)...)
-    else # no seeding can be done
-        IFTObj, fB, true, V
-    end
+function seed_mixed(IFTObj::T, f::ComposedF) where {T<:IFTObject} # entry point
+    y = seed_mixed(IFTObj.y, unwrap_function(f))
+    T(IFTObj, y)
 end
 seed_mixed(y::Dual, f::F) where {F} = seed_mixed_(y, f)
 seed_mixed(y::IFTStruct, f::F) where {F} = IFTStruct(seed_mixed(y.y, f), y.F)
@@ -229,33 +223,76 @@ function seed_mixed(y::AbstractVector{<:Dual}, f::F) where {F}
     end
     return y
 end
-# Recursion. Actual work. Carry partials from initial construction to save some compute. Similar to seed_symm_(val,parts), but may not recurse until non-dual type
-function seed_mixed_(val::V, parts::DT) where {V,N,DT<:Dual{<:Any,V,N}}
-    if is_symm(DT) # recursion
-        @inbounds DT(
-            val,
-            Partials{N,V}(ntuple(i -> seed_mixed_(val.partials[i], parts.partials[i]), Val(N))),
-        )
-    else
-        DT(val, parts.partials) # base case
-    end
+
+# --- Plain swap (no path after the seed) --------------------------------------
+# source y.value.partials[i] replaces target y.partials[i].value;
+# y.partials[i].partials stays the same.
+@inline function seed_mixed_(y::DT, ::typeof(seed_mixed)) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
+    DT(y.value, Partials{N,V}(ntuple(i -> V(y.value.partials[i], y.partials[i].partials), Val(N))))
 end
 
-seed_mixed_(y::DT) where {V,N,DT<:Dual{<:Any,V,N}} = @inbounds DT(
-    y.value,
-    Partials{N,V}(ntuple(i -> seed_mixed_(y.value.partials[i], y.partials[i]), Val(N))),
-) # entry point
-# get appropriate nested dual level at which seeding should occur
-seed_mixed_(y::Dual{<:Any,<:Dual}, ::typeof(identity)) = seed_mixed_(y)
-seed_mixed_(y::DT, ::typeof(pvalue)) where {DT<:Dual{<:Any,<:Dual}} =
-    DT(seed_mixed_(y.value), y.partials) # mixed seed dual
-seed_mixed_(y::DT, ::typeof(extract_partials)) where {V<:Dual,N,DT<:Dual{<:Any,V,N}} =
-    @inbounds DT(y.value, Partials{N,V}(ntuple(i -> seed_mixed_(y.partials[i]), Val(N))))
-seed_mixed_(y::Dual{<:Any,<:Dual}, f::Tuple) = seed_mixed_(y, f, inner_f(f))
-seed_mixed_(y::DT, f::Tuple, ::typeof(pvalue)) where {DT<:Dual{<:Any,<:Dual}} =
+# --- Walking the path down to the seed -----------------------------------------
+@inline seed_mixed_(y::Dual{<:Any,<:Dual}, f::Tuple) = seed_mixed_(y, f, inner_f(f))
+
+@inline seed_mixed_(y::DT, f::Tuple, ::typeof(pvalue)) where {DT<:Dual{<:Any,<:Dual}} =
     DT(seed_mixed_(y.value, outer_f(f)), y.partials)
-seed_mixed_(y::DT, f::Tuple, ::typeof(extract_partials)) where {V<:Dual,N,DT<:Dual{<:Any,V,N}} =
-    @inbounds DT(
-        y.value,
-        Partials{N,V}(ntuple(i -> seed_mixed_(y.partials[i], outer_f(f)), Val(N))),
-    )
+
+@inline seed_mixed_(
+    y::DT,
+    f::Tuple,
+    ::typeof(extract_partials),
+) where {V<:Dual,N,DT<:Dual{<:Any,V,N}} = @inbounds DT(
+    y.value,
+    Partials{N,V}(ntuple(i -> seed_mixed_(y.partials[i], outer_f(f)), Val(N))),
+)
+
+# --- Seed reached ---------------------------------------------------------------
+# Seed is the last entry: nothing says where to update, so use the plain swap.
+@inline seed_mixed_(y::DT, ::Function, ::typeof(seed_mixed)) where {DT<:Dual{<:Any,<:Dual}} =
+    seed_mixed_(y, seed_mixed)
+
+# Seed followed by more entries: the rest of the path says where to update.
+@inline seed_mixed_(y::DT, f::Tuple, ::typeof(seed_mixed)) where {DT<:Dual{<:Any,<:Dual}} =
+    _seed_swap(y, outer_f(f))
+
+@inline _seed_swap(y::DT, ::typeof(pvalue)) where {V<:Dual,N,DT<:Dual{<:Any,V,N}} = @inbounds DT(
+    y.value,
+    Partials{N,V}(ntuple(i -> V(
+        y.value.partials[i],
+        y.partials[i].partials,      # stays the same
+    ), Val(N))),
+)
+@inline _seed_swap(y::Dual, f::Tuple) = _seed_swap(y, inner_f(f), outer_f(f)) # allows for dipatch to throw error as below 
+_seed_swap(
+    y::DT,
+    ::typeof(pvalue),
+    rest::Union{Function,Tuple},
+) where {V<:Dual,N,DT<:Dual{<:Any,V,N}} = @inbounds DT( #pvalue should always follow seed_mixed; if seed extract_partials follows something is wrong
+    y.value,
+    Partials{N,V}(
+        ntuple(Val(N)) do i
+            V(seed_update_(y.value.partials[i], y.partials[i].value, rest), y.partials[i].partials)
+        end,
+    ),
+)
+
+# --- Walk source and target together along the remaining path -------------------
+@inline seed_update_(src, tgt, f::Tuple) = seed_update_(src, tgt, inner_f(f), f)
+
+# Last accessor: overwrite that field of the target with the source's.
+@inline seed_update_(src::DT, tgt::DT, ::typeof(pvalue)) where {DT<:Dual} =
+    DT(src.value, tgt.partials)
+@inline seed_update_(src::DT, tgt::DT, ::typeof(extract_partials)) where {DT<:Dual} =
+    DT(tgt.value, src.partials)
+# Accessor with more path after it: descend in both.
+@inline seed_update_(src::DT, tgt::DT, ::typeof(pvalue), f::Tuple) where {DT<:Dual} =
+    DT(seed_update_(src.value, tgt.value, outer_f(f)), tgt.partials)
+@inline seed_update_(
+    src::DT,
+    tgt::DT,
+    ::typeof(extract_partials),
+    f::Tuple,
+) where {V,N,DT<:Dual{<:Any,V,N}} = @inbounds DT(
+    tgt.value,
+    Partials{N,V}(ntuple(j -> seed_update_(src.partials[j], tgt.partials[j], outer_f(f)), Val(N))),
+)
