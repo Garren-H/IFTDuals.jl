@@ -8,7 +8,7 @@ function solve_and_restructure(BK_buff::Union{T,AbstractArray{T}}, neg_J::T) whe
 end
 
 solve_and_restructure(BK_buff::AbstractVector{T}, neg_J::LU{T}) where {T<:Number} =
-    ldiv!(neg_J, BK_buff) # all parts is 1, so we just solve
+    (ldiv!(neg_J, BK_buff); BK_buff) # all parts is 1, so we just solve
 function solve_and_restructure(BK_buff::AbstractArray{T}, neg_J::LU{T}) where {T<:Number}
     s = size(BK_buff)
     BK_reshape = transpose(reshape(BK_buff, (prod(Base.front(s)), Base.last(s)))) # reshape into Nparts × N_funcs and then transpose
@@ -247,8 +247,14 @@ function ift(
     return ift(IFTObj, args; args_needs_promotion = args_needs_promotion)
 end
 
-function ift(IFTObj::IFTObject{<:Any,DT}, args; args_needs_promotion::Bool = true) where {DT<:Dual}
-    IFTObj = ift_recursive(IFTObj, args_needs_promotion ? promote_common_dual_type(args, DT) : args)
+function ift(
+    IFTObj::IFTObject{tag_is_mixed,DT},
+    args;
+    args_needs_promotion::Bool = true,
+) where {tag_is_mixed,DT<:Dual}
+    IFTObj =
+        (tag_is_mixed || (order(DT) === 1)) ? ift_recursive(IFTObj, args) :
+        ift_recursive(IFTObj, args_needs_promotion ? promote_common_dual_type(args, DT) : args) # mixed partials and first order does not need promotion
     return extract_y(IFTObj)
 end
 
