@@ -1,5 +1,12 @@
 const noADTypes = Union{String,Symbol,Nothing,Missing,Function}
 
+# Basically ntuple(i->f(i,args...),Val(N)), but no boxing of args
+@inline ntuple_stable(::Val{1}, f::F, args...) where {F} = (f(1, args...),)
+@inline ntuple_stable(::Val{2}, f::F, args...) where {F} = (f(1, args...), f(2, args...))
+@inline ntuple_stable(::Val{3}, f::F, args...) where {F} = (f(1, args...), f(2, args...), f(3, args...))
+@inline ntuple_stable(::Val{N}, f::F, args...) where {N,F} =
+    (ntuple_stable(Val(N - 1), f, args...)..., f(N, args...))
+
 ismutable(y) = Base.ismutable(y) # as to not overload Base.ismutable
 
 struct WrapperDerJac{inplace,F,A} # wrapper to compute Der/Jac using ForwardDiff with no boxing

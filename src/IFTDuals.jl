@@ -11,6 +11,9 @@ const ScalarOrAbstractVec{T} = Union{T,AbstractVector{T}}
 const ScalarOrAbstractVecOrMat{T} = Union{T,AbstractVecOrMat{T}}
 const IDX = ScalarOrAbstractVec{<:Union{Int,CartesianIndex{1}}} # Alias for valid index types for 1D arrays (scalars and vectors)
 
+red(s) = "\e[91;1m$s\e[0m"
+green(s) = "\e[92;1m$s\e[0m"
+
 include("errors.jl")
 include("checks.jl")
 include("utils.jl")

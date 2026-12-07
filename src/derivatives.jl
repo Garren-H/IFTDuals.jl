@@ -24,7 +24,7 @@ Solves the implicit function theorem system for directional derivatives. For vec
 """
 function solve_ift(IFTObj::IFTObject, BNi::Union{Number,AbstractArray{<:Number}})
     neg_J = IFTObj.neg_J
-    BK_buff = get_subarr(IFTObj, BNi) # copies BNi into the Array IFTObj.BK_buff trimmed to the same dimensions, or copies to SArray
+    BK_buff = @inbounds get_subarr(IFTObj, BNi) # copies BNi into the Array IFTObj.BK_buff trimmed to the same dimensions, or copies to SArray
     return solve_and_restructure(BK_buff, neg_J)
 end
 
@@ -147,8 +147,12 @@ function SolveOrder(IFTObj::IFTObject{true,DT}, args, ::Val{N}) where {DT,N} # e
     return SolveEachDer(IFTObj, BNi, paths) # recurse to avoid type instability on runtime for loop on paths
 end
 
-@generated ift_recursive(IFTObj::IFTObject{true,DT}, args) where {DT<:Dual{<:Any,<:Dual}} =
-    Expr(:block, [:(IFTObj = SolveOrder(IFTObj, args, Val($i))) for i in 1:order(DT)]...) # unroll to maintain type stability
+ift_recursive(IFTObj::IFTObject{true,DT}, args) where {DT<:Dual{<:Any,<:Dual}} =
+    SolveOrders(IFTObj, args, Val(order(DT)))
+# Below unrolls the loop with Val args
+@inline SolveOrders(IFTObj::IFTObject{true}, args, ::Val{1}) = SolveOrder(IFTObj, args, Val(1))
+SolveOrders(IFTObj::IFTObject{true}, args, ::Val{N}) where {N} =
+    SolveOrder(SolveOrders(IFTObj, args, Val(N - 1)), args, Val(N))
 
 """
 ```julia

@@ -23,8 +23,8 @@ function NewtonIFT(
     f!,
     y::AbstractVector{DT},
     F::AbstractVector{DT},
-    args,
     negJ::LU,
+    args,
 ) where {DT<:Dual}
     for _ in 1:order(DT)
         f!(F, y, args)

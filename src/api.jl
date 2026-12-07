@@ -17,6 +17,7 @@ function IFTStruct(y::AbstractVector, ::Type{DT}) where {DT<:Dual}
 end
 IFTStruct(y::Y, F::TF) where {T<:Dual,Y<:AbstractVector{T},TF<:AbstractVector{T}} =
     IFTStruct{Y,TF}(y, F)
+Base.length(y::IFTStruct) = length(y.y)
 ismutable(y::IFTStruct) = ismutable(y.y)
 
 const ValidYIFT{DT<:Dual} = Union{DT,AbstractVector{DT},IFTStruct{<:AbstractVector{DT}}}
@@ -36,25 +37,34 @@ function validate_args(
     )
     TB <: AbstractArray &&
         eltype(TB) <: Dual &&
-        throw(ArgumentError("The buffer for solves is expected to have non-dual eltype. Found $TB"))
+        throw(
+            ArgumentError(
+                "The buffer for solves is expected to have non-dual eltype. Found $(red(TB))",
+            ),
+        )
     ty, tj = TY <: Number ? ("scalar", "scalar") : ("vector", "LinearAlgebra.LU or StaticArrays.LU")
     (TY <: Number && TJ <: Number) ||
         ((TY <: AbstractVector || TY <: IFTStruct) && is_lu(neg_J)) ||
-        throw(ArgumentError("With `y` a $ty, expected `neg_J` to be a $tj. Found $TJ instead."))
+        throw(
+            ArgumentError(
+                "With `y` a $ty, expected `neg_J` to be a $(green(tj)). Found $(red(TJ)) instead.",
+            ),
+        )
     partials_dims = get_partials_dims(DT)
     all_parts_is_one = isempty(partials_dims)
+    l = prod(partials_dims)
     if TY <: Number
         all_parts_is_one && (
             TB <: Nothing || throw(
                 ArgumentError(
-                    "With scalar `y` and all partials of size 1 a storage buffer is not used. Found $TB but expected nothing",
+                    "With scalar `y` and all partials of size 1 a storage buffer is expected to be $(green(Nothing)). Found $(red(TB)).",
                 ),
             )
         )
         TB <: AbstractArray && (
-            size(BK_buff) == partials_dims || throw(
-                ArgumentError(
-                    "With scalar `y` expected size of the buffer for solves to be (N_inner...,N_outer...). Expected $(partials_dims) but got $(size(BK_buff))",
+            length(BK_buff) < l && throw(
+                DimensionMismatch(
+                    "Incompatable dimensions of the solve array. Expected length $(green(l)) but got $(red(length(BK_buff)))",
                 ),
             )
         )
@@ -62,11 +72,10 @@ function validate_args(
         if TB <: Nothing
             throw(ArgumentError("Expected a buffer for solves. Found nothing"))
         elseif TB <: AbstractArray
-            sB = size(BK_buff)
-            sExpected = (partials_dims..., length(TY <: IFTStruct ? y.y : y))
-            sB == sExpected || throw(
-                ArgumentError(
-                    "Expected the buffer for solves to have size $sExpected. Found $sB instead",
+            l *= length(y)
+            length(BK_buff) < l && throw(
+                DimensionMismatch(
+                    "Incompatable dimensions of the solve array. Expected length $(green(l)) but got $(red(length(BK_buff)))",
                 ),
             )
         end
@@ -221,7 +230,7 @@ function get_neg_J(
         (
             size(Fbuff) == size(y) || throw(
                 DimensionMismatch(
-                    "Provided buffer Fbuff must have the same size as y. Found size(Fbuff) = $(size(Fbuff)) and size(y) = $(size(y))",
+                    "Provided buffer Fbuff must have the same size as y. Expected $(green(size(y))) but found $(red(size(Fbuff)))",
                 ),
             );
             Fbuff
@@ -263,21 +272,24 @@ function construct_BK_buff(
     if TJ <: Number && isempty(partials_dims)
         nothing
     else
-        resulting_dims = TJ <: Number ? partials_dims : (partials_dims..., size(neg_J.factors, 1))
-        Array{primal_type}(undef, resulting_dims)
+        Vector{primal_type}(undef, prod(partials_dims) * size(neg_J, 1))
     end
 end
 
-function get_subarr(BK_buff::Array{T,N}, parts_arr::AbstractArray{T,NP}) where {T,N,NP}
+function get_subarr(BK_buff::Array{T}, parts_arr::AbstractArray{T}) where {T}
     s = size(parts_arr)
     l = prod(s)
-    (N < NP || length(BK_buff) < l) &&
-        throw(DimensionMismatch("Partial-array dimensions exceed solve-buffer dimensions"))
+    @boundscheck length(BK_buff) < l && throw(
+        DimensionMismatch(
+            "Partial-array length exceeds solve-buffer length, $(green(l)) > $(red(length(BK_buff)))",
+        ),
+    )
     @inbounds copyto!(Base.IndexLinear(), BK_buff, Base.IndexStyle(parts_arr), parts_arr)
-    return reshape(view(BK_buff, Base.OneTo(l)), s)
+    return @inbounds reshape(view(BK_buff, Base.OneTo(l)), s)
 end
 
-get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) = get_subarr(IFTObj.BK_buff, parts)
+Base.@propagate_inbounds get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) =
+    get_subarr(IFTObj.BK_buff, parts)
 get_subarr(::IFTObject, parts::Number) = parts # no need to store in arr
 
 extract_y(IFTObj::IFTObject) = extract_y(IFTObj.y)
