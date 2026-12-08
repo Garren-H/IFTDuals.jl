@@ -30,7 +30,7 @@ import IFTDuals:
     solve_and_restructure,
     NewtonIFT,
     leftdiv
-import StaticArrays: SArray, StaticVector, Size, StaticArray, LU, StaticMatrix, MMatrix, \
+import StaticArrays: SArray, SMatrix, StaticVector, Size, StaticArray, LU, StaticMatrix, MMatrix, \
 import LinearAlgebra: LowerTriangular
 import ForwardDiff: jacobian, order
 
@@ -65,10 +65,16 @@ function construct_BK_buff(::Val{true}, ::Type{DT}, neg_J::TJ) where {DT<:Dual,T
     (isempty(partials_dims) && TJ <: Number) ? nothing : SArray # We do not know the size here yet. SArrays are constructed as needed. 
 end
 
-function get_subarr(::Type{SArray}, parts_arr::AbstractArray{T}) where {T}
-    S = Tuple{size(parts_arr)...}
-    BK = SArray{S,T}(parts_arr)
-    return BK
+function get_subarr(::Y, ::Type{SArray}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
+    s = size(parts_arr)
+    if Y <: Number || N === 1
+        S = Tuple{s...}
+        SArray{S,T}(parts_arr)
+    else
+        Nders = prod(Base.front(s))
+        Nfuncs = Base.last(s)
+        transpose(SMatrix{Nders,Nfuncs,T}(parts_arr)) # transpose here
+    end
 end
 
 # first arg is whether to use static arrays for solves
@@ -80,15 +86,10 @@ solve_and_restructure(
     BK_buff::StaticVector{<:Any,T},
     neg_J::LU{<:LowerTriangular{T}},
 ) where {T<:Number} = neg_J \ BK_buff
-function solve_and_restructure(
-    BK_buff::StaticArray{<:Any,T},
+solve_and_restructure(
+    BK_buff::StaticMatrix{<:Any,<:Any,T},
     neg_J::LU{<:LowerTriangular{T}},
-) where {T<:Number} # could be made slightly more efficient by storing the reshape(...) directly
-    s = size(BK_buff)
-    BK_reshape = transpose(reshape(BK_buff, (prod(Base.front(s)), Base.last(s)))) # reshape into Nparts × N_funcs and then transpose
-    BK_reshape = neg_J \ BK_reshape
-    return reshape(BK_reshape, s)
-end
+) where {T<:Number} = transpose(neg_J \ BK_buff)
 
 # update_dual.jl overloads
 Base.@propagate_inbounds update_dual(
@@ -97,12 +98,12 @@ Base.@propagate_inbounds update_dual(
     f::F,
 ) where {F} = IFTStruct(update_dual(y.y, val, f), y.F) # remake struct
 Base.@inline _update_dual!(y::S, val::AbstractVector{<:Number}, f::F) where {S<:StaticVector,F} =
-    @inbounds S(update_dual_(y[i], val[i], f, ()) for i in eachindex(y))
+    @inbounds S(update_dual_(y[i], val[i], f, 1) for i in eachindex(y))
 Base.@propagate_inbounds Base.@inline _update_dual!(
     y::S,
     val::AbstractArray{<:Number},
     f::F,
-) where {S<:StaticVector,F} = S(update_dual_(y[i], val, f, (i,)) for i in eachindex(y))
+) where {S<:StaticVector,F} = S(update_dual_(y[i], val, f, i) for i in eachindex(y))
 Base.@propagate_inbounds seed_symm(y::IFTStruct{<:StaticVector}, f::F) where {F} =
     IFTStruct(seed_symm(y.y, f), y.F) # remake struct
 Base.@propagate_inbounds seed_symm(y::S, f::F) where {S<:StaticVector,F} =
@@ -127,7 +128,7 @@ function NewtonIFT(
         y = y .+ negΔy
     end
 end
-function NewtonIFT(f, y::StaticVector{DT}, negJ::LU, args) where {DT<:Dual}
+function NewtonIFT(f, y::AbstractVector{DT}, negJ::LU, args) where {DT<:Dual}
     for _ in 1:order(DT)
         F = f(y, args)
         # Newton step

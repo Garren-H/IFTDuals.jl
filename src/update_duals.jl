@@ -2,42 +2,42 @@
 
 # Inplace update of Duals
 # when updating the dual, we maintain the partials of nested fields. 
+# When extracting val we formulate the linear index
 @inline update_val_(y::DT, val::T) where {T,DT<:Dual{<:Any,T}} = DT(val, y.partials)
 @inline update_val_(y::DT, val::Number) where {DT<:Dual{<:Any,<:Dual}} =
     DT(update_val_(y.value, val), y.partials)
-@inline update_parts_(y::DT, val::T, ::Tuple{}) where {T,DT<:Dual{<:Any,T,1}} =
+@inline update_parts_(y::DT, val::T, ::Int) where {T,DT<:Dual{<:Any,T,1}} =
     DT(y.value, Partials{1,T}((val,)))
-@inline update_parts_(y::DT, val::Number, ::Tuple{}) where {T<:Dual,DT<:Dual{<:Any,T,1}} =
+@inline update_parts_(y::DT, val::Number, ::Int) where {T<:Dual,DT<:Dual{<:Any,T,1}} =
     DT(y.value, Partials{1,T}((update_val_(Base.first(y.partials), val),)))
-@inline update_parts_(y::DT, val::AbstractArray{T}, idx::Tuple) where {T,DT<:Dual{<:Any,T,1}} =
-    @inbounds DT(y.value, Partials{1,T}((val[Base.first(idx)],)))
-@inline update_parts_(y::DT, val::AbstractArray, idx::Tuple) where {T<:Dual,DT<:Dual{<:Any,T,1}} =
-    @inbounds DT(
-        y.value,
-        Partials{1,T}((update_val_(Base.first(y.partials), val[Base.first(idx)]),)),
-    )
-@inline function update_parts_(
+@inline Base.@propagate_inbounds update_parts_(
     y::DT,
     val::AbstractArray{T},
-    idx::Tuple,
-) where {T,N,DT<:Dual{<:Any,T,N}}
-    # @boundscheck check_partials_seed_dims(N, idx, val, :Partials)
-    f(i, val, offs, s) = val[(i - 1) * s + offs]
-    DT(y.value, Partials{N,T}(ntuple_stable(Val(N), f, val, Base.first(idx), Base.last(idx) ÷ N)))
-end
-@inline function update_parts_(
+    idx::Int,
+) where {T,DT<:Dual{<:Any,T,1}} = DT(y.value, Partials{1,T}((val[idx],)))
+@inline Base.@propagate_inbounds update_parts_(
     y::DT,
     val::AbstractArray,
-    idx::Tuple,
+    idx::Int,
+) where {T<:Dual,DT<:Dual{<:Any,T,1}} =
+    DT(y.value, Partials{1,T}((update_val_(Base.first(y.partials), val[idx]),)))
+@inline Base.@propagate_inbounds function update_parts_(
+    y::DT,
+    val::AbstractArray{T},
+    idx::Int,
+) where {T,N,DT<:Dual{<:Any,T,N}}
+    # @boundscheck check_partials_seed_dims(N, idx, val, :Partials)
+    f(i, val, offs) = val[i + offs]
+    DT(y.value, Partials{N,T}(ntuple_stable(Val(N), f, val, N * (idx - 1))))
+end
+@inline Base.@propagate_inbounds function update_parts_(
+    y::DT,
+    val::AbstractArray,
+    idx::Int,
 ) where {T<:Dual,N,DT<:Dual{<:Any,T,N}}
     # @boundscheck check_partials_seed_dims(N, idx, val, :Partials)
-    f(i, parts, val, offs, s) = update_val_(parts[i], val[(i - 1) * s + offs])
-    DT(
-        y.value,
-        Partials{N,T}(
-            ntuple_stable(Val(N), f, y.partials.values, val, Base.first(idx), Base.last(idx) ÷ N),
-        ),
-    )
+    f(i, parts, val, offs) = update_val_(parts[i], val[i + offs])
+    DT(y.value, Partials{N,T}(ntuple_stable(Val(N), f, y.partials.values, val, N * (idx - 1))))
 end
 """
 ```julia
@@ -54,10 +54,9 @@ Base.@propagate_inbounds function update_dual(
     y = update_dual(IFTObj.y, val, ff)
     return T(IFTObj, y)
 end
-Base.@propagate_inbounds update_dual(y::Dual, val::Number, f::F) where {F} =
-    update_dual_(y, val, f, ())
+update_dual(y::Dual, val::Number, f::F) where {F} = update_dual_(y, val, f, 1)
 Base.@propagate_inbounds update_dual(y::Dual, val::AbstractArray{<:Number}, f::F) where {F} =
-    update_dual_(y, val, f, (1, prod(size(val))))
+    update_dual_(y, val, f, 1)
 Base.@propagate_inbounds update_dual(y::IFTStruct, val::AbstractArray{<:Number}, f::F) where {F} =
     IFTStruct(update_dual(y.y, val, f), y.F)
 Base.@propagate_inbounds function update_dual(
@@ -78,7 +77,7 @@ Base.@inline function _update_dual!(
     f::F,
 ) where {F}
     @inbounds for i in eachindex(y)
-        y[i] = update_dual_(y[i], val[i], f, ())
+        y[i] = update_dual_(y[i], val[i], f, 1)
     end
     return y
 end
@@ -88,76 +87,68 @@ Base.@propagate_inbounds Base.@inline function _update_dual!(
     val::AbstractArray{<:Number},
     f::F,
 ) where {F}
-    P = prod(Base.front(size(val)))
     for i in eachindex(y)
-        y[i] = update_dual_(y[i], val, f, ((i - 1) * P + 1, P))
+        y[i] = update_dual_(y[i], val, f, i)
     end
     return y
 end
 
 # Base case for updating Dual
-@inline update_dual_(y::Dual, val::Number, ::typeof(pvalue), ::Tuple{}) = update_val_(y, val) # Base case
-@inline update_dual_(y::Dual, val::AbstractArray, ::typeof(pvalue), idx::Tuple) =
-    @inbounds update_val_(y, val[Base.first(idx)]) # Base case; bounds checks should have performs previously
+@inline update_dual_(y::Dual, val::Number, ::typeof(pvalue), ::Int) = update_val_(y, val) # Base case
+@inline Base.@propagate_inbounds update_dual_(
+    y::Dual,
+    val::AbstractArray,
+    ::typeof(pvalue),
+    idx::Int,
+) = update_val_(y, val[idx]) # Base case; bounds checks should have performs previously
 @inline update_dual_(
     y::Dual,
     val::Union{Number,AbstractArray{<:Number}},
     ::typeof(extract_partials),
-    idx::Tuple,
+    idx::Int,
 ) = update_parts_(y, val, idx) # Base case
 # Recursion to follow function chain
 Base.@propagate_inbounds update_dual_(
     y::Dual,
     val::Union{Number,AbstractArray{<:Number}},
     f::Tuple,
-    idx::Tuple,
+    idx::Int,
 ) = update_dual_(y, val, f, inner_f(f), idx)
 Base.@propagate_inbounds update_dual_(
     y::DT,
     val::Union{Number,AbstractArray{<:Number}},
     f::Tuple,
     ::typeof(pvalue),
-    idx::Tuple,
+    idx::Int,
 ) where {DT<:Dual{<:Any,<:Dual}} = DT(update_dual_(y.value, val, outer_f(f), idx), y.partials)
 Base.@propagate_inbounds update_dual_(
     y::DT,
     val::Number,
     f::Tuple,
     ::typeof(extract_partials),
-    idx::Tuple{},
+    idx::Int,
 ) where {V<:Dual,DT<:Dual{<:Any,V,1}} =
-    DT(y.value, Partials{1,V}((update_dual_(y.partials[1], val, outer_f(f), idx),)))
+    DT(y.value, Partials{1,V}((update_dual_(Base.first(y.partials), val, outer_f(f), idx),)))
 Base.@propagate_inbounds update_dual_(
     y::DT,
     val::AbstractArray{<:Number},
     f::Tuple,
     ::typeof(extract_partials),
-    idx::Tuple,
+    idx::Int,
 ) where {V<:Dual,DT<:Dual{<:Any,V,1}} =
-    DT(y.value, Partials{1,V}((update_dual_(y.partials[1], val, outer_f(f), idx),))) # avoids method ambiguity, so we split from above case. Ideally this would use val::Union{<:Number,AbstractArray{<:Number}} for N === 1
+    DT(y.value, Partials{1,V}((update_dual_(Base.first(y.partials), val, outer_f(f), idx),))) # avoids method ambiguity, so we split from above case. Ideally this would use val::Union{<:Number,AbstractArray{<:Number}} for N === 1
 Base.@propagate_inbounds function update_dual_(
     y::DT,
     val::AbstractArray{<:Number},
     f::Tuple,
     ::typeof(extract_partials),
-    idx::Tuple,
+    idx::Int,
 ) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
     # @boundscheck check_partials_seed_dims(N, idx, val, :Partials)
-    f_(i, parts, val, f, offs, s) =
-        update_dual_(@inbounds(parts[i]), val, f, ((i - 1) * s + offs, s))
+    f_(i, parts, val, f, offs) = update_dual_(@inbounds(parts[i]), val, f, i + offs)
     DT(
         y.value,
-        Partials{N,V}(
-            ntuple_stable(
-                Val(N),
-                f_,
-                y.partials,
-                val,
-                outer_f(f),
-                Base.first(idx),
-                Base.last(idx) ÷ N,
-            ),
-        ),
+        Partials{N,V}(ntuple_stable(Val(N), f_, y.partials, val, outer_f(f), N * (idx - 1))),
     )
 end
 # seed symmetric case 

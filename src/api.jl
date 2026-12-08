@@ -276,20 +276,26 @@ function construct_BK_buff(
     end
 end
 
-function get_subarr(BK_buff::Array{T}, parts_arr::AbstractArray{T}) where {T}
+function get_subarr(::Y, BK_buff::Array{T}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
     s = size(parts_arr)
-    l = prod(s)
+    Nders = prod(Base.front(s))
+    Nfuncs = Base.last(s)
+    l = Nders * Nfuncs
     @boundscheck length(BK_buff) < l && throw(
         DimensionMismatch(
             "Partial-array length exceeds solve-buffer length, $(green(l)) > $(red(length(BK_buff)))",
         ),
     )
-    @inbounds copyto!(Base.IndexLinear(), BK_buff, Base.IndexStyle(parts_arr), parts_arr)
-    return @inbounds reshape(view(BK_buff, Base.OneTo(l)), s)
+    @inbounds copyto!(BK_buff, parts_arr)
+    @inbounds if Y <: Number || N === 1 # if y is a scalar or we have a Vector we keep the same size as input
+        reshape(view(BK_buff, Base.OneTo(l)), s)
+    else
+        reshape(view(BK_buff, Base.OneTo(l)), (Nders, Nfuncs))
+    end
 end
 
 Base.@propagate_inbounds get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) =
-    get_subarr(IFTObj.BK_buff, parts)
+    get_subarr(IFTObj.y, IFTObj.BK_buff, parts)
 get_subarr(::IFTObject, parts::Number) = parts # no need to store in arr
 
 extract_y(IFTObj::IFTObject) = extract_y(IFTObj.y)

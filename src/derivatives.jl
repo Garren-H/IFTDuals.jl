@@ -9,11 +9,9 @@ end
 
 solve_and_restructure(BK_buff::AbstractVector{T}, neg_J::LU{T}) where {T<:Number} =
     (ldiv!(neg_J, BK_buff); BK_buff) # all parts is 1, so we just solve
-function solve_and_restructure(BK_buff::AbstractArray{T}, neg_J::LU{T}) where {T<:Number}
-    s = size(BK_buff)
-    BK_reshape = transpose(reshape(BK_buff, (prod(Base.front(s)), Base.last(s)))) # reshape into Nparts × N_funcs and then transpose
-    ldiv!(neg_J, BK_reshape)
-    return BK_buff # since this is an Array type, mutations of BK_reshape mutates BK_buff, so no need to reshape back
+function solve_and_restructure(BK_buff::AbstractMatrix{T}, neg_J::LU{T}) where {T<:Number}
+    ldiv!(neg_J, transpose(BK_buff))
+    return BK_buff # in this branch we 
 end
 
 """
