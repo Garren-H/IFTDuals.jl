@@ -2,7 +2,6 @@ module IFTDualsStaticArraysExt
 
 import IFTDuals:
     WrapperDerJac,
-    is_valid_BK,
     is_lu,
     ismutable,
     pvalue,
@@ -29,16 +28,31 @@ import IFTDuals:
     solve_and_restructure,
     NewtonIFT,
     leftdiv,
-    SolveMat
+    SolveMat,
+    ntuple_stable
 import StaticArrays:
-    SArray, SMatrix, StaticVector, Size, StaticArray, LU, StaticMatrix, MMatrix, StaticULT, similar_type
+    SArray,
+    SMatrix,
+    StaticVector,
+    Size,
+    StaticArray,
+    LU,
+    StaticMatrix,
+    MMatrix,
+    StaticULT,
+    similar_type
 import LinearAlgebra:
-    UnitLowerTriangular, LowerTriangular, UnitUpperTriangular, UpperTriangular, parent, checksquare
+    UnitLowerTriangular,
+    LowerTriangular,
+    UnitUpperTriangular,
+    UpperTriangular,
+    parent,
+    checksquare,
+    SingularException
 import ForwardDiff: jacobian, order
 import Base: \
 
 #checks.jl overloads
-is_valid_BK(::Type{SArray}) = true
 is_lu(::LU) = true
 
 # utils.jl overloads
@@ -84,7 +98,7 @@ promote_common_dual_type(x::StaticArray{<:Any,T}, DT::Type{<:Dual}) where {T<:Re
                 push!(code.args, :($(X[k, j]) = oneunit(TA) \ $(X[k, j])))
             end
         else
-            push!(code.args, :($ajj == zero($ajj) && throw(LinearAlgebra.SingularException($j))))
+            push!(code.args, :($ajj == zero($ajj) && throw(SingularException($j))))
             for k = 1:M
                 push!(code.args, :($(X[k, j]) = $ajj \ $(X[k, j])))
             end
@@ -124,18 +138,19 @@ end
 
 function construct_BK_buff(::Val{true}, ::Type{DT}, neg_J::TJ) where {DT<:Dual,TJ<:Union{Number,LU}} # first arg is wether or not static arrays should be used
     partials_dims = get_partials_dims(DT)
-    (isempty(partials_dims) && TJ <: Number) ? nothing : SArray # We do not know the size here yet. SArrays are constructed as needed. 
+    (isempty(partials_dims) && TJ <: Number) ? nothing : Val(:Static) # We do not know the size here yet. SArrays are constructed as needed. 
 end
 
-function get_subarr(::Y, ::Type{SArray}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
-    s = size(parts_arr)
+function get_subarr(::Y, ::Val{:Static}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
+    s = size(parts_arr)                      # must constant-fold
     @inbounds if Y <: Number
-        S = Tuple{s...}
-        SArray{S,T}(parts_arr)
+        L = prod(s)
+        return SArray{Tuple{s...},T,N,L}(parts_arr)
     else
-        Nders = prod(Base.front(s))
+        Nders  = prod(Base.front(s))
         Nfuncs = Base.last(s)
-        SolveMat{Nders}(SMatrix{Nders,Nfuncs,T}(parts_arr)) # transpose here
+        L      = Nders * Nfuncs
+        return SolveMat{Nders}(SMatrix{Nders,Nfuncs,T,L}(parts_arr))
     end
 end
 
@@ -150,18 +165,14 @@ solve_and_restructure(
 ) where {T<:Number} = parent(neg_J \ BK_buff)
 
 # update_dual.jl overloads
-Base.@propagate_inbounds update_dual(
-    y::IFTStruct{<:StaticVector},
-    val::AbstractArray{<:Number},
-    f::F,
-) where {F} = IFTStruct(update_dual(y.y, val, f), y.F) # remake struct
-Base.@inline _update_dual!(y::S, val::AbstractVector{<:Number}, f::F) where {S<:StaticVector,F} =
-    @inbounds S(update_dual_(y[i], val[i], f, 1) for i in eachindex(y))
-Base.@propagate_inbounds Base.@inline _update_dual!(
+ntuple_updatedual(i, y::StaticVector, val::AbstractVector, f) =
+    @inbounds update_dual_(y[i], val[i], f, 1)
+ntuple_updatedual(i, y::StaticVector, val::AbstractArray, f) = update_dual_(y[i], val, f, i)
+Base.@inline Base.@propagate_inbounds _update_dual!(
     y::S,
     val::AbstractArray{<:Number},
     f::F,
-) where {S<:StaticVector,F} = S(update_dual_(y[i], val, f, i) for i in eachindex(y))
+) where {N,S<:StaticVector{N},F} = @inbounds S(ntuple_stable(Val(N), ntuple_updatedual, y, val, f))
 Base.@propagate_inbounds seed_symm(y::IFTStruct{<:StaticVector}, f::F) where {F} =
     IFTStruct(seed_symm(y.y, f), y.F) # remake struct
 Base.@propagate_inbounds seed_symm(y::S, f::F) where {S<:StaticVector,F} =

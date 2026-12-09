@@ -32,9 +32,8 @@ check_tags(::Val{false}, ::Type{DT}, args) where {DT<:Dual} = order(DT), DT, Val
 is_inplace(::Val{true}) = true
 is_inplace(::Val{false}) = false
 
-is_valid_BK(::Nothing) = true
-is_valid_BK(::Array) = true
-is_valid_BK(BK_buff) = false
+is_valid_BK(::Union{Nothing,Array,Val{:Static}}) = true
+is_valid_BK(::Any) = false
 
 is_lu(::LU) = true # needed to overload StaticArrays.LU without having StaticArrays as direct dep
 is_lu(negJ) = false

@@ -32,7 +32,7 @@ function validate_args(
 ) where {DT<:Dual,TY<:ValidYIFT{DT},TF,TJ,TB}
     is_valid_BK(BK_buff) || throw(
         ArgumentError(
-            "Valid BK_buff types as Union{Nothing,Array,Type{<:SArray}}. Found $TJ instead.",
+            "Valid BK_buff types as Union{Nothing,Array,Val{:Static}}. Found $(red(TJ)) instead.",
         ),
     )
     TB <: AbstractArray &&
@@ -114,7 +114,7 @@ struct IFTObject{
     TY<:ValidYIFT{DT}, # in scalar case we may build each time instead of preallocated vector. 
     TF,
     TJ,
-    TB, # we use SArray if static arrays is requested. Otherwise nothing if all scalars and 1 partials in all directions. Otherwise an AbstractArray
+    TB<:Union{Nothing,AbstractArray,Val{:Static}}, # we use Val(:Static) if static arrays is requested. Otherwise nothing if all scalars and 1 partials in all directions. Otherwise an AbstractArray
 }
     y::TY # resulting dual; needs mutable update for scalars and SVector
     f::TF # f(y,args) or f!(F,y,args)
@@ -276,19 +276,20 @@ function construct_BK_buff(
     end
 end
 
-@noinline _buff_too_small(l, n) = n < l && throw(
-    DimensionMismatch(
-        "Partial-array length exceeds solve-buffer length, $(green(l)) > $(red(n))",
-    ),
-)
+@noinline _buff_too_small(l, n) =
+    n < l && throw(
+        DimensionMismatch(
+            "Partial-array length exceeds solve-buffer length, $(green(l)) > $(red(n))",
+        ),
+    )
 function get_subarr(::Y, BK_buff::Array{T}, parts_arr::AbstractArray{T}) where {Y,T}
     s = size(parts_arr)
     Nders = prod(Base.front(s))
     Nfuncs = Base.last(s)
     l = Nders * Nfuncs
-    @boundscheck _buff_too_small(l,length(BK_buff))
+    @boundscheck _buff_too_small(l, length(BK_buff))
     # @inbounds copyto!(BK_buff, 1, parts_arr, 1, l)
-    _copy_parts!(BK_buff,parts_arr)
+    _copy_parts!(BK_buff, parts_arr)
     @inbounds if Y <: Number # if y is a scalar we just do inplace divide
         reshape(view(BK_buff, Base.OneTo(l)), s)
     else # dispatches to similar ldiv! path as Duals 
@@ -297,7 +298,7 @@ function get_subarr(::Y, BK_buff::Array{T}, parts_arr::AbstractArray{T}) where {
 end
 
 function _copy_parts!(buf::AbstractArray{T}, parts::AbstractArray{T,N}) where {T,N}
-    lead = CartesianIndices(Base.front(axes(parts)))   # leading dims, constant for your types
+    lead = CartesianIndices(Base.front(axes(parts)))   # leading dims
     Nd = length(lead)
     @inbounds for f in axes(parts, N)
         off = (f - 1) * Nd

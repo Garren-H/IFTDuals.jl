@@ -54,9 +54,7 @@ Base.@propagate_inbounds function update_dual(
     y = update_dual(IFTObj.y, val, ff)
     return T(IFTObj, y)
 end
-update_dual(y::Dual, val::Number, f::F) where {F} = update_dual_(y, val, f, 1)
-Base.@propagate_inbounds update_dual(y::Dual, val::AbstractArray{<:Number}, f::F) where {F} =
-    update_dual_(y, val, f, 1)
+Base.@propagate_inbounds update_dual(y::Dual, val::Union{Number,AbstractArray{<:Number}}, f::F) where {F} = update_dual_(y, val, f, 1)
 Base.@propagate_inbounds update_dual(y::IFTStruct, val::AbstractArray{<:Number}, f::F) where {F} =
     IFTStruct(update_dual(y.y, val, f), y.F)
 Base.@propagate_inbounds function update_dual(
