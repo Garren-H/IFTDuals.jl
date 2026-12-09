@@ -276,22 +276,36 @@ function construct_BK_buff(
     end
 end
 
-function get_subarr(::Y, BK_buff::Array{T}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
+@noinline _buff_too_small(l, n) = n < l && throw(
+    DimensionMismatch(
+        "Partial-array length exceeds solve-buffer length, $(green(l)) > $(red(n))",
+    ),
+)
+function get_subarr(::Y, BK_buff::Array{T}, parts_arr::AbstractArray{T}) where {Y,T}
     s = size(parts_arr)
     Nders = prod(Base.front(s))
     Nfuncs = Base.last(s)
     l = Nders * Nfuncs
-    @boundscheck length(BK_buff) < l && throw(
-        DimensionMismatch(
-            "Partial-array length exceeds solve-buffer length, $(green(l)) > $(red(length(BK_buff)))",
-        ),
-    )
-    @inbounds copyto!(BK_buff, parts_arr)
-    @inbounds if Y <: Number || N === 1 # if y is a scalar or we have a Vector we keep the same size as input
+    @boundscheck _buff_too_small(l,length(BK_buff))
+    # @inbounds copyto!(BK_buff, 1, parts_arr, 1, l)
+    _copy_parts!(BK_buff,parts_arr)
+    @inbounds if Y <: Number # if y is a scalar we just do inplace divide
         reshape(view(BK_buff, Base.OneTo(l)), s)
-    else
-        reshape(view(BK_buff, Base.OneTo(l)), (Nders, Nfuncs))
+    else # dispatches to similar ldiv! path as Duals 
+        SolveMat{Nders}(reshape(view(BK_buff, Base.OneTo(l)), (Nders, Nfuncs)))
     end
+end
+
+function _copy_parts!(buf::AbstractArray{T}, parts::AbstractArray{T,N}) where {T,N}
+    lead = CartesianIndices(Base.front(axes(parts)))   # leading dims, constant for your types
+    Nd = length(lead)
+    @inbounds for f in axes(parts, N)
+        off = (f - 1) * Nd
+        for k in 1:Nd
+            buf[off + k] = parts[lead[k], f]
+        end
+    end
+    return nothing
 end
 
 Base.@propagate_inbounds get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) =

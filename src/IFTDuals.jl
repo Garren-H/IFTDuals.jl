@@ -2,7 +2,7 @@ module IFTDuals
 
 import ForwardDiff:
     Tag, Dual, Partials, partials, value, order, tagtype, valtype, npartials, derivative, jacobian!
-import LinearAlgebra: lu!, lu, LU, checksquare, ldiv!, ldiv, transpose!
+import LinearAlgebra: lu!, lu, LU, checksquare, ldiv!, UpperTriangular, UnitLowerTriangular, SingularException, parent, checksquare, _apply_ipiv_cols!
 import Base: eltype
 # import DifferentiationInterface: derivative, jacobian, AutoForwardDiff, Constant
 
@@ -18,6 +18,7 @@ include("errors.jl")
 include("checks.jl")
 include("utils.jl")
 include("abstractarrays.jl")
+include("linearalgebra.jl")
 include("api.jl")
 include("update_duals.jl")
 include("derivatives.jl")

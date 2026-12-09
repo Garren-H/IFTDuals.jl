@@ -67,7 +67,7 @@ end
 
 function get_subarr(::Y, ::Type{SArray}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
     s = size(parts_arr)
-    if Y <: Number || N === 1
+    @inbounds if Y <: Number || N === 1
         S = Tuple{s...}
         SArray{S,T}(parts_arr)
     else

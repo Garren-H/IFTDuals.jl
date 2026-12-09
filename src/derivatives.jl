@@ -7,11 +7,11 @@ function solve_and_restructure(BK_buff::Union{T,AbstractArray{T}}, neg_J::T) whe
     end
 end
 
-solve_and_restructure(BK_buff::AbstractVector{T}, neg_J::LU{T}) where {T<:Number} =
-    (ldiv!(neg_J, BK_buff); BK_buff) # all parts is 1, so we just solve
-function solve_and_restructure(BK_buff::AbstractMatrix{T}, neg_J::LU{T}) where {T<:Number}
-    ldiv!(neg_J, transpose(BK_buff))
-    return BK_buff # in this branch we 
+# solve_and_restructure(BK_buff::AbstractVector{T}, neg_J::LU{T}) where {T<:Number} =
+#     (ldiv!(neg_J, BK_buff); BK_buff) # all parts is 1, so we just solve
+function solve_and_restructure(BK_buff::SolveMat{<:Any,<:AbstractMatrix{T}}, neg_J::LU{T}) where {T<:Number}
+    ldiv!(neg_J, BK_buff)
+    return parent(BK_buff) # in this branch we 
 end
 
 """
