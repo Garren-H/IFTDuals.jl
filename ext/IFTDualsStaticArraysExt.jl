@@ -13,7 +13,6 @@ import IFTDuals:
     get_partials_dims,
     get_subarr,
     factor_lu,
-    checksquare,
     lu,
     lu!,
     update_dual,
@@ -29,10 +28,14 @@ import IFTDuals:
     jacobian!,
     solve_and_restructure,
     NewtonIFT,
-    leftdiv
-import StaticArrays: SArray, SMatrix, StaticVector, Size, StaticArray, LU, StaticMatrix, MMatrix, \
-import LinearAlgebra: LowerTriangular
+    leftdiv,
+    SolveMat
+import StaticArrays:
+    SArray, SMatrix, StaticVector, Size, StaticArray, LU, StaticMatrix, MMatrix, StaticULT, similar_type
+import LinearAlgebra:
+    UnitLowerTriangular, LowerTriangular, UnitUpperTriangular, UpperTriangular, parent, checksquare
 import ForwardDiff: jacobian, order
+import Base: \
 
 #checks.jl overloads
 is_valid_BK(::Type{SArray}) = true
@@ -44,6 +47,65 @@ pvalue(x::StaticArray{<:Any,<:Dual}) = pvalue.(x) # handle with broadcasting, en
 nested_pvalue(x::StaticArray{<:Any,<:Dual}) = nested_pvalue.(x) # handle with broadcasting, ensures that we return the same type of StaticArray
 promote_common_dual_type(x::StaticArray{<:Any,T}, DT::Type{<:Dual}) where {T<:Real} =
     T === DT ? x : DT.(x)
+
+# \ overload. Handles A\B where B is a transpose without multiple writes
+# --- LU: permute the columns of the parent, then L, then U ---------------------------
+\(A::LU, B::SolveMat{M,<:StaticMatrix{M,N}}) where {M,N} =
+    A.U \ (A.L \ SolveMat{M}(parent(B)[:, A.p]))
+
+# --- triangular solves ---------------------------------------------------------------
+@inline \(A::StaticULT, B::SolveMat) = _A_ldiv_SolveMat(Size(A), A, B)
+
+@generated function _A_ldiv_SolveMat(
+    ::Size{sa},
+    A::StaticULT{TA},
+    B::SolveMat{M,<:StaticMatrix{M,N,TB}},
+) where {sa,TA,TB,M,N}
+    if sa[1] != N
+        throw(DimensionMismatch("triangular factor has size $(sa[1]), right hand side has $N rows"))
+    end
+
+    isunitdiag = A <: Union{UnitUpperTriangular,UnitLowerTriangular}
+    isupper    = A <: Union{UnitUpperTriangular,UpperTriangular}
+    j_range    = isupper ? (N:-1:1) : (1:N)
+
+    X    = [Symbol("X_$(k)_$(i)") for k = 1:M, i = 1:N]   # X[k,i] == P[k,i] == B[i,k]
+    linP = LinearIndices((M, N))
+    linA = LinearIndices(sa)
+
+    code = Expr(:block)
+    for i = 1:N, k = 1:M
+        push!(code.args, :($(X[k, i]) = P[$(linP[k, i])]))
+    end
+    for j in j_range
+        ajj = :(A.data[$(linA[j, j])])
+        if isunitdiag
+            for k = 1:M
+                push!(code.args, :($(X[k, j]) = oneunit(TA) \ $(X[k, j])))
+            end
+        else
+            push!(code.args, :($ajj == zero($ajj) && throw(LinearAlgebra.SingularException($j))))
+            for k = 1:M
+                push!(code.args, :($(X[k, j]) = $ajj \ $(X[k, j])))
+            end
+        end
+        i_range = isupper ? ((j - 1):-1:1) : ((j + 1):N)
+        for i in i_range
+            aij = :(A.data[$(linA[i, j])])
+            for k = 1:M
+                push!(code.args, :($(X[k, i]) -= $aij * $(X[k, j])))
+            end
+        end
+    end
+
+    return quote
+        $(Expr(:meta, :inline))
+        P = parent(B)
+        @inbounds $code
+        TAB = typeof((zero(TA) * zero(TB) + zero(TA) * zero(TB)) / one(TA))
+        @inbounds return SolveMat{M}(similar_type(P, TAB)(tuple($(X...))))
+    end
+end
 
 # api.jl overloads
 function getJac(::Val{true}, y::StaticVector{S,<:Number}, f, args_primal) where {S} # out of place function with static
@@ -67,13 +129,13 @@ end
 
 function get_subarr(::Y, ::Type{SArray}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
     s = size(parts_arr)
-    @inbounds if Y <: Number || N === 1
+    @inbounds if Y <: Number
         S = Tuple{s...}
         SArray{S,T}(parts_arr)
     else
         Nders = prod(Base.front(s))
         Nfuncs = Base.last(s)
-        transpose(SMatrix{Nders,Nfuncs,T}(parts_arr)) # transpose here
+        SolveMat{Nders}(SMatrix{Nders,Nfuncs,T}(parts_arr)) # transpose here
     end
 end
 
@@ -83,13 +145,9 @@ factor_lu(::Val{false}, neg_J::StaticMatrix) = (checksquare(neg_J); lu!(MMatrix(
 
 # derivatives.jl overloads
 solve_and_restructure(
-    BK_buff::StaticVector{<:Any,T},
+    BK_buff::SolveMat{<:Any,<:StaticMatrix{<:Any,<:Any,T}},
     neg_J::LU{<:LowerTriangular{T}},
-) where {T<:Number} = neg_J \ BK_buff
-solve_and_restructure(
-    BK_buff::StaticMatrix{<:Any,<:Any,T},
-    neg_J::LU{<:LowerTriangular{T}},
-) where {T<:Number} = transpose(neg_J \ BK_buff)
+) where {T<:Number} = parent(neg_J \ BK_buff)
 
 # update_dual.jl overloads
 Base.@propagate_inbounds update_dual(
