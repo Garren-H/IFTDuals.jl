@@ -84,22 +84,26 @@
     ]
 
     # Types to construct Duals
-    V = eltype(θ)
-    T = typeof(Tag(get_x, V))
-    N = length(θ)
+    DT₀ = eltype(θ)
+    T₁ = typeof(Tag(get_x, DT₀))
+    N₁ = length(θ)
 
     # Construct Duals
-    DT₁ = Dual{T,V,N}
-    PT₁ = Partials{N,V}
-    θ₁ = [DT₁(θ[i], PT₁(ntuple(j -> j == i ? 1.0 : 0.0, N))) for i in 1:N]
+    DT₁ = Dual{T₁,DT₀,N₁}
+    PT₁ = Partials{N₁,DT₀}
+    θ₁ = [DT₁(θ[i], PT₁(ntuple(j -> j == i ? 1.0 : 0.0, N₁))) for i in 1:N₁]
 
-    DT₂ = Dual{T,DT₁,N}
-    PT₂ = Partials{N,DT₁}
-    θ₂ = [DT₂(θ₁[i], PT₂(ntuple(j -> DT₁(θ₁[i].partials[j]), N))) for i in 1:N]
+    T₂  = typeof(Tag(get_x,DT₁))
+    N₂ = N₁
+    DT₂ = Dual{T₂,DT₁,N₂}
+    PT₂ = Partials{N₂,DT₁}
+    θ₂ = [DT₂(θ₁[i], PT₂(ntuple(j -> DT₁(θ₁[i].partials[j]), N₂))) for i in 1:N₂]
 
-    DT₃ = Dual{T,DT₂,N}
-    PT₃ = Partials{N,DT₂}
-    θ₃ = [DT₃(θ₂[i], PT₃(ntuple(j -> DT₂(θ₂[i].partials[j]), N))) for i in 1:N]
+    T₃ = typeof(Tag(get_x,DT₂))
+    N₃ = N₂
+    DT₃ = Dual{T₃,DT₂,N₃}
+    PT₃ = Partials{N₃,DT₂}
+    θ₃ = [DT₃(θ₂[i], PT₃(ntuple(j -> DT₂(θ₂[i].partials[j]), N₃))) for i in 1:N₃]
 
     # Compute x with 1st, 2nd, and 3rd order Duals
     x₁ₜ = closed_form_solution(θ₁)
@@ -248,9 +252,9 @@ end
         ift(z, f, args, args_p; Fbuff = F)
     end
 
-    Tagx = Tag{:x,Float64}
-    Tagw = Tag{:w,Float64}
-    Tagy = Tag{:y,Float64}
+    Tagx = typeof(Tag{:x,Float64}())
+    Tagw = typeof(Tag{:w,Float64}())
+    Tagy = typeof(Tag{:y,Float64}())
 
     @testset "Mixed tags: Scalar -> Scalar" begin
         x = randn()

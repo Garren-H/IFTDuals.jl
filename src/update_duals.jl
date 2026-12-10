@@ -1,280 +1,149 @@
-# Contains utils to update Duals number in-place and seed symmetrically when possible to avoid redundant IFT solves.
-
-# Inplace update of Duals
-# when updating the dual, we maintain the partials of nested fields. 
+# Contains utils to update Duals number in-place
 # When extracting val we formulate the linear index
+
+_function_partition_update(fs::TwoTups{<:Any,Function}) =
+    _function_partition_update(inner_f(fs), outer_f(fs))
+_function_partition_update(::Tuple{}, ::Tuple{}) = ((), ())
+function _function_partition_update(
+    finner::OneTups{M,Function},
+    fouter::TwoTups{M,Function},
+) where {M}
+    vals, parts = _function_partition_update(Base.tail(finner), Base.tail(fouter))
+
+    f = first(finner)
+    fs = first(fouter)
+
+    if f === pvalue
+        ((fs, vals...), parts)
+    else
+        (vals, (fs, parts...))
+    end
+end
+
+partition_update(::Tuple{}, ::Tuple{}) = (((), ()), ((), ()))
+function partition_update(ValAndInds::ValIndTups{M}, fs::ThreeTups{M,Function}) where {M}
+    (vals_out, vals_desc), (parts_out, parts_desc) =
+        partition_update(Base.tail(ValAndInds), Base.tail(fs))
+
+    fvals, fparts = _function_partition_update(first(fs))
+    v, idx = first(ValAndInds)
+
+    if !isempty(fvals)
+        vals_out = ((v, idx), vals_out...)
+        vals_desc = (fvals, vals_desc...)
+    end
+
+    if !isempty(fparts)
+        parts_out = ((v, idx), parts_out...)
+        parts_desc = (fparts, parts_desc...)
+    end
+
+    ((vals_out, vals_desc), (parts_out, parts_desc))
+end
+
+__init_scalar_val(val::ValTups{M}) where {M} = map(v -> (v, 1), val)
+__init_vector_val(val::ValTups{M}, i::Int) where {M} = ntuple_stable(Val(M), _init_ind, val, i)
+_init_ind(m::Int, val::ValTups, i::Int) = _init_ind(@inbounds(val[m]), i)
+_init_ind(v::Number, ::Int) = (v, 1)                            # scalar: no index needed
+_init_ind(v::AbstractVector, i::Int) = (@inbounds(v[i]), 1)     # one entry per Dual: extract it, scalar from here
+_init_ind(v::AbstractArray, i::Int) = (v, i)                    # (partials × Dual) array: keep it, index = Dual index
+
 @inline update_val_(y::DT, val::T) where {T,DT<:Dual{<:Any,T}} = DT(val, y.partials)
-@inline update_val_(y::DT, val::Number) where {DT<:Dual{<:Any,<:Dual}} =
-    DT(update_val_(y.value, val), y.partials)
 @inline update_parts_(y::DT, val::T, ::Int) where {T,DT<:Dual{<:Any,T,1}} =
     DT(y.value, Partials{1,T}((val,)))
-@inline update_parts_(y::DT, val::Number, ::Int) where {T<:Dual,DT<:Dual{<:Any,T,1}} =
-    DT(y.value, Partials{1,T}((update_val_(Base.first(y.partials), val),)))
 @inline Base.@propagate_inbounds update_parts_(
     y::DT,
     val::AbstractArray{T},
     idx::Int,
 ) where {T,DT<:Dual{<:Any,T,1}} = DT(y.value, Partials{1,T}((val[idx],)))
-@inline Base.@propagate_inbounds update_parts_(
-    y::DT,
-    val::AbstractArray,
-    idx::Int,
-) where {T<:Dual,DT<:Dual{<:Any,T,1}} =
-    DT(y.value, Partials{1,T}((update_val_(Base.first(y.partials), val[idx]),)))
 @inline Base.@propagate_inbounds function update_parts_(
     y::DT,
     val::AbstractArray{T},
     idx::Int,
 ) where {T,N,DT<:Dual{<:Any,T,N}}
-    # @boundscheck check_partials_seed_dims(N, idx, val, :Partials)
-    f(i, val, offs) = val[i + offs]
-    DT(y.value, Partials{N,T}(ntuple_stable(Val(N), f, val, N * (idx - 1))))
+    DT(y.value, Partials{N,T}(ntuple_stable(Val(N), tuple_update_parts, val, N * (idx - 1))))
 end
-@inline Base.@propagate_inbounds function update_parts_(
-    y::DT,
-    val::AbstractArray,
-    idx::Int,
-) where {T<:Dual,N,DT<:Dual{<:Any,T,N}}
-    # @boundscheck check_partials_seed_dims(N, idx, val, :Partials)
-    f(i, parts, val, offs) = update_val_(parts[i], val[i + offs])
-    DT(y.value, Partials{N,T}(ntuple_stable(Val(N), f, y.partials.values, val, N * (idx - 1))))
-end
+Base.@propagate_inbounds tuple_update_parts(i::Int, val::AbstractArray, offs::Int) = val[i + offs]
 """
 ```julia
     update_dual(IFTObj::IFTObject,val::Union{Number,AbstractArray{<:Number}},f::F) where {F}
 ```
 Updates the appropriate field of the stored Dual structure by assigning solved directional derivatives. The composed function chain `f` determines the nested field. Mutable solution arrays are updated in place; immutable scalar and StaticArray cases return a reconstructed Dual or object.
 """
-Base.@propagate_inbounds function update_dual(
-    IFTObj::T,
-    val::Union{Number,AbstractArray{<:Number}},
-    f::F,
-) where {F,T<:IFTObject}
-    ff = unwrap_function(f)
-    y = update_dual(IFTObj.y, val, ff)
-    return T(IFTObj, y)
+function update_dual(IFTObj::T, vals::ValTups{M}, fs::TwoTups{M,ComposedF}) where {T<:IFTObject,M}
+    ff = unwrap_function(fs)
+    y = update_dual(IFTObj.y, vals, ff)
+    T(IFTObj, y)
 end
-Base.@propagate_inbounds update_dual(y::Dual, val::Union{Number,AbstractArray{<:Number}}, f::F) where {F} = update_dual_(y, val, f, 1)
-Base.@propagate_inbounds update_dual(y::IFTStruct, val::AbstractArray{<:Number}, f::F) where {F} =
-    IFTStruct(update_dual(y.y, val, f), y.F)
+Base.@propagate_inbounds update_dual(y::Dual, val::ValTups{M}, f::ThreeTups{M,Function}) where {M} =
+    update_dual_(y, __init_scalar_val(val), f)
+Base.@propagate_inbounds update_dual(
+    y::IFTStruct,
+    val::ValTups{M},
+    f::ThreeTups{M,Function},
+) where {M} = IFTStruct(update_dual(y.y, val, f), y.F)
 Base.@propagate_inbounds function update_dual(
     y::AbstractVector{<:Dual},
-    val::AbstractArray{<:Number},
-    f::F,
-) where {F}
-    @boundscheck (
-        length(y) === Base.last(size(val)) ||
-        throw(DimensionMismatch("Incompatable dimensions off dual vector and solve array"))
-    )
+    val::ValTups{M},
+    f::ThreeTups{M,Function},
+) where {M}
     return _update_dual!(y, val, f)
-end
-
-Base.@inline function _update_dual!(
-    y::AbstractVector{<:Dual},
-    val::AbstractVector{<:Number},
-    f::F,
-) where {F}
-    @inbounds for i in eachindex(y)
-        y[i] = update_dual_(y[i], val[i], f, 1)
-    end
-    return y
 end
 
 Base.@propagate_inbounds Base.@inline function _update_dual!(
     y::AbstractVector{<:Dual},
-    val::AbstractArray{<:Number},
-    f::F,
-) where {F}
+    val::ValTups{M},
+    f::ThreeTups{M,Function},
+) where {M}
     for i in eachindex(y)
-        y[i] = update_dual_(y[i], val, f, i)
+        y[i] = update_dual_(y[i], __init_vector_val(val, i), f)
     end
     return y
 end
 
-# Base case for updating Dual
-@inline update_dual_(y::Dual, val::Number, ::typeof(pvalue), ::Int) = update_val_(y, val) # Base case
-@inline Base.@propagate_inbounds update_dual_(
-    y::Dual,
-    val::AbstractArray,
-    ::typeof(pvalue),
-    idx::Int,
-) = update_val_(y, val[idx]) # Base case; bounds checks should have performs previously
-@inline update_dual_(
-    y::Dual,
-    val::Union{Number,AbstractArray{<:Number}},
-    ::typeof(extract_partials),
-    idx::Int,
-) = update_parts_(y, val, idx) # Base case
-# Recursion to follow function chain
-Base.@propagate_inbounds update_dual_(
-    y::Dual,
-    val::Union{Number,AbstractArray{<:Number}},
-    f::Tuple,
-    idx::Int,
-) = update_dual_(y, val, f, inner_f(f), idx)
-Base.@propagate_inbounds update_dual_(
+update_dual_(y::Dual, ::Tuple{}, ::Tuple{}) = y # nothing to do on this branch
+update_dual_(
+    y::Dual{<:Any,T},
+    ((val, idx),)::Tuple{Tuple{Union{T,AbstractArray{T}},Int}},
+    ::Tuple{Tuple{Tuple{typeof(extract_partials)}}},
+) where {T<:Number} = update_parts_(y, val, idx)
+update_dual_(
+    y::Dual{<:Any,T},
+    ((val, idx),)::Tuple{Tuple{Union{T,AbstractArray{T}},Int}},
+    ::Tuple{Tuple{Tuple{typeof(pvalue)}}},
+) where {T<:Number} = update_val_(y, val[idx])
+function update_dual_(
     y::DT,
-    val::Union{Number,AbstractArray{<:Number}},
-    f::Tuple,
-    ::typeof(pvalue),
-    idx::Int,
-) where {DT<:Dual{<:Any,<:Dual}} = DT(update_dual_(y.value, val, outer_f(f), idx), y.partials)
-Base.@propagate_inbounds update_dual_(
-    y::DT,
-    val::Number,
-    f::Tuple,
-    ::typeof(extract_partials),
-    idx::Int,
-) where {V<:Dual,DT<:Dual{<:Any,V,1}} =
-    DT(y.value, Partials{1,V}((update_dual_(Base.first(y.partials), val, outer_f(f), idx),)))
-Base.@propagate_inbounds update_dual_(
-    y::DT,
-    val::AbstractArray{<:Number},
-    f::Tuple,
-    ::typeof(extract_partials),
-    idx::Int,
-) where {V<:Dual,DT<:Dual{<:Any,V,1}} =
-    DT(y.value, Partials{1,V}((update_dual_(Base.first(y.partials), val, outer_f(f), idx),))) # avoids method ambiguity, so we split from above case. Ideally this would use val::Union{<:Number,AbstractArray{<:Number}} for N === 1
-Base.@propagate_inbounds function update_dual_(
-    y::DT,
-    val::AbstractArray{<:Number},
-    f::Tuple,
-    ::typeof(extract_partials),
-    idx::Int,
-) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
-    # @boundscheck check_partials_seed_dims(N, idx, val, :Partials)
-    f_(i, parts, val, f, offs) = update_dual_(@inbounds(parts[i]), val, f, i + offs)
+    ValAndInds::ValIndTups{M},
+    f::ThreeTups{M,Function},
+) where {V,N,M,DT<:Dual{<:Any,V,N}}
+    VN = Val(N)
+    vals, parts = partition_update(ValAndInds, f)
     DT(
-        y.value,
-        Partials{N,V}(ntuple_stable(Val(N), f_, y.partials, val, outer_f(f), N * (idx - 1))),
+        update_dual_(y.value, vals...), # updates the value fields in a single pass
+        Partials{N,V}(ntuple_stable(VN, tuple_update_parts, VN, y.partials, parts...)), # updates the partials field in a single pass
     )
 end
-# seed symmetric case 
-"""
-```julia
-    seed_symm(IFTObj::IFTObject,f::F) where {F}
-```
-Seed duals in-place for the symmetric-tag case by copying `value.partials` into `partials.value`. The function `f` determines the current nesting level to seed at. This avoids redundant IFT solves when tags are identical across Dual layers.
-"""
-function seed_symm(IFTObj::T, f::F) where {F,T<:IFTObject}
-    ff = unwrap_function(f)
-    y = seed_symm(IFTObj.y, ff)
-    return T(IFTObj, y)
-end
-seed_symm(y::Dual, f::F) where {F} = seed_symm_(y, f)
-seed_symm(y::IFTStruct, f::F) where {F} = IFTStruct(seed_symm(y.y, f), y.F)
-function seed_symm(y::AbstractVector{<:Dual}, f::F) where {F}
-    @inbounds for i in eachindex(y)
-        y[i] = seed_symm_(y[i], f)
-    end
-    return y
-end
 
-@inline seed_symm_(val::V, parts::DT) where {V<:Real,N,DT<:Dual{<:Any,V,N}} =
-    DT(val, parts.partials) # Base case
-@inline function seed_symm_(val::V, parts::DT) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
-    f(i, val_parts, parts_parts) = @inbounds seed_symm_(val_parts[i], parts_parts[i])
-    DT(val, Partials{N,V}(ntuple_stable(Val(N), f, val.partials, parts.partials)))
-end# recursion
-@inline function seed_symm_(y::DT) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
-    f(i, val_parts, parts) = @inbounds seed_symm_(val_parts[i], parts[i])
-    DT(y.value, Partials{N,V}(ntuple_stable(Val(N), f, y.value.partials, y.partials)))
-end # entry for recursion
-# below is to get the appropriate nested dual level at which seeding needs to occur, carying existing partials where appropriate and saving on work 
-@inline seed_symm_(y::Dual, ::typeof(identity)) = seed_symm_(y)
-@inline seed_symm_(y::DT, ::typeof(pvalue)) where {V<:Dual,DT<:Dual{<:Any,V}} =
-    DT(V(seed_symm_(y.value)), y.partials) # symmetric seed dual
-@inline seed_symm_(y::Dual, f::Tuple) = seed_symm_(y, f, inner_f(f))
-seed_symm_(y::DT, f::Tuple, ::typeof(pvalue)) where {V<:Dual,DT<:Dual{<:Any,V}} =
-    DT(V(seed_symm_(y.value, outer_f(f))), y.partials)
-
-"""
-```julia
-    seed_mixed(x::Union{DT, AbstractVector{DT}, IFTStruct}, f::Function) where {DT<:Dual}
-```
-Check for and apply symmetric seeding of mixed-tag duals. Walks the nested Dual layers using `is_symm` to find consecutive layers with matching tags (e.g. `Dual{T1,Dual{T2,Dual{T3,V,N3},N2},N1}` where `T1` and `T2` share a tag). Symmetric layers are seeded by copying `value.partials` into `partials.value`, avoiding redundant IFT solves for those levels.
-
-Returns `(x, new_f, seeded::Bool, needs_solve::Bool)` where `seeded` indicates if any symmetric seeding was applied and `needs_solve` indicates if further `partials.value` solves are still needed at deeper levels.
-"""
-function seed_mixed(IFTObj::T, f::ComposedF) where {T<:IFTObject} # entry point
-    y = seed_mixed(IFTObj.y, unwrap_function(f))
-    T(IFTObj, y)
-end
-seed_mixed(y::Dual, f::F) where {F} = seed_mixed_(y, f)
-seed_mixed(y::IFTStruct, f::F) where {F} = IFTStruct(seed_mixed(y.y, f), y.F)
-function seed_mixed(y::AbstractVector{<:Dual}, f::F) where {F}
-    @inbounds for i in eachindex(y)
-        y[i] = seed_mixed_(y[i], f)
-    end
-    return y
-end
-
-# --- Plain swap (no path after the seed) --------------------------------------
-# source y.value.partials[i] replaces target y.partials[i].value;
-# y.partials[i].partials stays the same.
-@inline function seed_mixed_(y::DT, ::typeof(seed_mixed)) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
-    f(i, val_parts, parts) = @inbounds V(val_parts[i], parts[i].partials)
-    DT(y.value, Partials{N,V}(ntuple_stable(Val(N), f, y.value.partials, y.partials)))
-end
-
-# --- Walking the path down to the seed -----------------------------------------
-@inline seed_mixed_(y::Dual{<:Any,<:Dual}, f::Tuple) = seed_mixed_(y, f, inner_f(f))
-
-@inline seed_mixed_(y::DT, f::Tuple, ::typeof(pvalue)) where {DT<:Dual{<:Any,<:Dual}} =
-    DT(seed_mixed_(y.value, outer_f(f)), y.partials)
-
-@inline function seed_mixed_(
-    y::DT,
-    f::Tuple,
-    ::typeof(extract_partials),
-) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
-    f_(i, parts, f) = @inbounds seed_mixed_(parts[i], f)
-    DT(y.value, Partials{N,V}(ntuple_stable(Val(N), f_, y.partials, outer_f(f))))
-end
-
-# --- Seed reached ---------------------------------------------------------------
-# Seed is the last entry: nothing says where to update, so use the plain swap.
-@inline seed_mixed_(y::DT, ::Function, ::typeof(seed_mixed)) where {DT<:Dual{<:Any,<:Dual}} =
-    seed_mixed_(y, seed_mixed)
-
-# Seed followed by more entries: the rest of the path says where to update.
-@inline seed_mixed_(y::DT, f::Tuple, ::typeof(seed_mixed)) where {DT<:Dual{<:Any,<:Dual}} =
-    _seed_swap(y, outer_f(f))
-
-@inline function _seed_swap(y::DT, ::typeof(pvalue)) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
-    f(i, value_parts, parts) = V(value_parts[i], parts[i].partials)
-    DT(y.value, Partials{N,V}(ntuple_stable(Val(N), f, y.value.partials, y.partials)))
-end
-@inline _seed_swap(y::Dual, f::Tuple) = _seed_swap(y, inner_f(f), outer_f(f)) # allows for dipatch to throw error as below 
-@inline function _seed_swap(
-    y::DT,
-    ::typeof(pvalue),
-    rest::Union{Function,Tuple},
-) where {V<:Dual,N,DT<:Dual{<:Any,V,N}}
-    f(i, y, rest) = @inbounds V(
-        seed_update_(y.value.partials[i], y.partials[i].value, rest),
-        y.partials[i].partials,
-    )
-    DT(y.value, Partials{N,V}(ntuple_stable(Val(N), f, y, rest)))
-end #pvalue should always follow seed_mixed; if seed extract_partials follows something is wrong
-
-# --- Walk source and target together along the remaining path -------------------
-@inline seed_update_(src, tgt, f::Tuple) = seed_update_(src, tgt, inner_f(f), f)
-
-# Last accessor: overwrite that field of the target with the source's.
-@inline seed_update_(src::DT, tgt::DT, ::typeof(pvalue)) where {DT<:Dual} =
-    DT(src.value, tgt.partials)
-@inline seed_update_(src::DT, tgt::DT, ::typeof(extract_partials)) where {DT<:Dual} =
-    DT(tgt.value, src.partials)
-# Accessor with more path after it: descend in both.
-@inline seed_update_(src::DT, tgt::DT, ::typeof(pvalue), f::Tuple) where {DT<:Dual} =
-    DT(seed_update_(src.value, tgt.value, outer_f(f)), tgt.partials)
-@inline function seed_update_(
-    src::DT,
-    tgt::DT,
-    ::typeof(extract_partials),
-    f::Tuple,
-) where {V,N,DT<:Dual{<:Any,V,N}}
-    f_(i, src_parts, tgt_parts, f) = @inbounds seed_update_(src_parts[i], tgt_parts[i], f)
-    DT(tgt.value, Partials{N,V}(ntuple_stable(Val(N), f_, src.partials, tgt.partials, outer_f(f))))
-end
+# used with ntuple_stable 
+tuple_update_parts(
+    ::Int,
+    ::Val{1},
+    parts::Partials,
+    ValAndInds::ValIndTups{M},
+    f::ThreeTups{M,Function},
+) where {M} = update_dual_(@inbounds(parts[1]), ValAndInds, f) # single partial, no index update
+tuple_update_parts(
+    i::Int,
+    ::Val{N},
+    parts::Partials,
+    ValAndInds::ValIndTups{M},
+    f::ThreeTups{M,Function},
+) where {N,M} =
+    update_dual_(@inbounds(parts[i]), ntuple_stable(Val(M), add_inds_offs, ValAndInds, i, N), f)
+add_inds_offs(m::Int, ValAndInds::ValIndTups{M}, i::Int, N::Int) where {M} =
+    add_inds_offs(@inbounds(ValAndInds[m]), i, N) # used for ntuple dispatch
+add_inds_offs(ValAndInds::Tuple{Number,Int}, ::Int, ::Int) = ValAndInds # no-op, the value is a scalar
+add_inds_offs((val, idx)::Tuple{AbstractArray{<:Number},Int}, i::Int, N::Int) =
+    (val, N * (idx - 1) + i)
+add_inds_offs(::Tuple{}, ::Int, ::Int) = () #nothing to do here. 

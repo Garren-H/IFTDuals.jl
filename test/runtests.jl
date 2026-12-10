@@ -4,8 +4,8 @@ import ForwardDiff: Dual, Tag, Partials
 const AFD = AutoForwardDiff()
 
 # some functions to create Dual numbers for testing
-function make_dual(f::F, x::IFTDuals.ScalarOrAbstractVec{V}) where {F<:Function,V<:Real}
-    Tagx = Tag{typeof(f),V}
+function make_dual(f::F, x::Union{V,AbstractVector{V}}) where {F<:Function,V<:Real}
+    Tagx = typeof(Tag{typeof(f),V}())
     return make_dual(Tagx, x)
 end
 function make_dual(Tagx::Type{<:Tag}, x::IFTDuals.AbstractVector{V}) where {V<:Real}
@@ -28,7 +28,7 @@ function make_dual(Tagx::Type{<:Tag}, x::V) where {V<:Real}
 end
 function make_dual(
     f::F,
-    x::IFTDuals.ScalarOrAbstractVec{V},
+    x::Union{V,AbstractVector{V}},
     der_order::Int,
 ) where {F<:Function,V<:Real}
     Tagx = Tag{typeof(f),V}

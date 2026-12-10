@@ -1,17 +1,30 @@
-function solve_and_restructure(BK_buff::Union{T,AbstractArray{T}}, neg_J::T) where {T<:Number}
-    return if ismutable(BK_buff)
-        BK_buff ./= neg_J
-        BK_buff
+
+solve_and_restructure(
+    BK_buff::Tuple{Vararg{Union{T,AbstractArray{T},SolveMat},M}},
+    negJ,
+) where {M,T<:Number} = ntuple_stable(Val(M), solve_and_restructure, BK_buff, negJ)
+function solve_and_restructure(
+    i::Int,
+    BK_buff::Tuple{Vararg{Union{T,AbstractArray{T}}}},
+    neg_J::T,
+) where {T<:Number}
+    return if ismutable(BK_buff[i])
+        BK_buff[i] ./= neg_J
+        BK_buff[i]
     else
-        BK_buff / neg_J
+        BK_buff[i] / neg_J
     end
 end
 
 # solve_and_restructure(BK_buff::AbstractVector{T}, neg_J::LU{T}) where {T<:Number} =
 #     (ldiv!(neg_J, BK_buff); BK_buff) # all parts is 1, so we just solve
-function solve_and_restructure(BK_buff::SolveMat{<:Any,<:AbstractMatrix{T}}, neg_J::LU{T}) where {T<:Number}
-    ldiv!(neg_J, BK_buff)
-    return parent(BK_buff) # in this branch we 
+function solve_and_restructure(
+    i::Int,
+    BK_buff::Tuple{Vararg{SolveMat{<:Any,<:AbstractMatrix{T}}}},
+    neg_J::LU{T},
+) where {T<:Number}
+    ldiv!(neg_J, BK_buff[i]) # we solve specialized tranpose logic
+    return parent(BK_buff[i])
 end
 
 """
@@ -20,9 +33,9 @@ end
 ```
 Solves the implicit function theorem system for directional derivatives. For vector `y`, `neg_J` is an LU factorization and the solve uses left-division. For scalar `y`, `neg_J` is scalar: multiple partials use `BK_buff`, while a single partial is divided directly. Mutable buffers are updated in place; immutable StaticArray buffers return the divided result.
 """
-function solve_ift(IFTObj::IFTObject, BNi::Union{Number,AbstractArray{<:Number}})
+function solve_ift(IFTObj::IFTObject, BNis::Tuple{Vararg{Union{Number,AbstractArray{<:Number}}}})
     neg_J = IFTObj.neg_J
-    BK_buff = @inbounds get_subarr(IFTObj, BNi) # copies BNi into the Array IFTObj.BK_buff trimmed to the same dimensions, or copies to SArray
+    BK_buff = @inbounds get_subarr(IFTObj, BNis) # copies BNi into the Array IFTObj.BK_buff trimmed to the same dimensions, or copies to SArray
     return solve_and_restructure(BK_buff, neg_J)
 end
 
@@ -35,6 +48,55 @@ function getBNi(y::IFTStruct, f!::F, args, fY::FY) where {F,FY}
 end
 getBNi(y::Union{<:Dual,AbstractVector{<:Dual}}, f::F, args, fY::FY) where {F,FY} = f(fY(y), args)
 
+# extract each BNi for the ders to solve
+extract_each_BNi(
+    BNi::Union{AbstractArray{<:Number},Number},
+    paths_to_solve::Tuple{Vararg{ComposedF}},
+) = Base.first(paths_to_solve)(BNi)
+extract_each_BNi(
+    BNi::Union{AbstractArray{<:Number},Number},
+    paths_to_solve::Tuple{Vararg{Tuple{Vararg{ComposedF}}}},
+) = (
+    extract_each_BNi(BNi, Base.first(paths_to_solve)),
+    extract_each_BNi(BNi, Base.tail(paths_to_solve))...,
+)
+extract_each_BNi(::Union{AbstractArray{<:Number},Number}, ::Tuple{}) = ()
+
+@inline function get_fY_fB(::IFTObject{false,DT}, ::Val{N}) where {DT<:Dual,N}
+    Dorder = order(DT)
+    if Dorder === 1 && N === 1
+        (identity, extract_partials)
+    elseif Dorder === N
+        (identity, ComposedF(ntuple(_ -> extract_partials, Val(Dorder))))
+    else
+        (
+            ComposedF(ntuple(_ -> pvalue, Val(Dorder - N))),
+            ComposedF(ntuple(_ -> extract_partials, Val(N))),
+        )
+    end
+end
+
+function SolveOrder(IFTObj::IFTObject{true,DT}, args, ::Val{N}) where {DT<:Dual,N} # entry
+    BNi = getBNi(IFTObj, args, identity) # single eval per der order
+    paths = paths_mixed(DT, Val(N)) # first entry is a Tuple{Vararg{ComposedF}} of paths to solve. Second is a Tuple{Vararg{Tuple{ComposedF}}} of paths to seed
+    ders = solve_ift(IFTObj, extract_each_BNi(BNi, paths)) # solves a larger system and return an AbstractArray which can be thought of as a collecction of solved arrays
+    return update_dual(IFTObj, ders, paths) # updates all solved and mixed paths in a single go
+end
+function SolveOrder(IFTObj::IFTObject{false,DT}, args, ::Val{N}) where {DT<:Dual,N}
+    fY, fB = get_fY_fB(IFTObj, Val(N))
+    paths = paths_mixed(DT, Val(N))
+    ders = solve_ift(IFTObj, (fB(getBNi(IFTObj, args, fY)),)) # always a single tuple 
+    return update_dual(IFTObj, ders, paths)
+end
+
+# Below unrolls the loop with Val args
+@inline SolveOrders(::Val{1}, IFTObj::IFTObject{true}, args) = SolveOrder(IFTObj, args, Val(1))
+@inline SolveOrders(::Val{1}, IFTObj::IFTObject{false}, args) = SolveOrder(IFTObj, args, Val(1)) # method ambiguity
+SolveOrders(::Val{N}, IFTObj::IFTObject{true}, args) where {N} =
+    SolveOrder(SolveOrders(Val(N - 1), IFTObj, args), args, Val(N))
+SolveOrders(::Val{N}, IFTObj::IFTObject{false}, args) where {N} =
+    SolveOrder(SolveOrders(Val(N - 1), IFTObj, pvalue(args)), args, Val(N))
+
 """
 ```julia
     ift_recursive(IFTObj::IFTObject{<:Any,DT}, args) where DT<:Dual
@@ -42,115 +104,7 @@ getBNi(y::Union{<:Dual,AbstractVector{<:Dual}}, f::F, args, fY::FY) where {F,FY}
 Recursively applies the implicit function theorem for the symmetric-tag case to compute higher-order derivatives. Starting from the innermost Dual level, it evaluates `f` at the current `y`, solves for the directional derivatives using `ift_`, seeds `y` symmetrically via `seed_symm`, and promotes to the next Dual order. `fY` is a composed function chain that extracts the current nesting level from `y` and `args` before evaluation.
 """
 ift_recursive(IFTObj::IFTObject{<:Any,DT}, args) where {DT<:Dual} =
-    @inline SolveEachDer(IFTObj, args, DT) # first order IFT and return Dual
-function ift_recursive(IFTObj::IFTObject{false,DT}, args) where {V<:Dual,DT<:Dual{<:Any,V}} # Entry, solve previous ders, then final der
-    IFTObj = SolveEachDer(IFTObj, pvalue(args), V) # recursive make_dual
-    IFTObj = seed_symm(IFTObj, identity) # seed symmetrically
-    fB = ComposedF(ntuple(_ -> extract_partials, Val(order(DT))))
-    ders = solve_ift(IFTObj, fB(getBNi(IFTObj, args, identity)))
-    return update_dual(IFTObj, ders, fB)
-end
-function SolveEachDer(
-    IFTObj::IFTObject{false,DT},
-    args,
-    ::Type{V},
-) where {DT<:Dual{<:Any,<:Dual},V<:Dual{<:Any,<:Dual}} # recursion - solve previous order first
-    IFTObj = SolveEachDer(IFTObj, pvalue(args), pvalue(V))
-    fY, fB = if pvalue(DT) === V
-        pvalue, ComposedF(ntuple(_ -> extract_partials, Val(order(DT) - 1)))
-    else
-        orderV = order(V)
-        ComposedF(ntuple(_ -> pvalue, Val(order(DT) - orderV))),
-        ComposedF(ntuple(_ -> extract_partials, Val(orderV)))
-    end
-    IFTObj = seed_symm(IFTObj, fY)
-    @inline ders = solve_ift(IFTObj, fB(getBNi(IFTObj, args, fY)))
-    return update_dual(IFTObj, ders, fB ∘ fY)
-end
-function SolveEachDer(IFTObj::IFTObject{<:Any,DT}, args, ::Type{V}) where {DT<:Dual,V<:Dual} # first order from recursion
-    DerOrder = order(DT)
-    fY = if DT === V
-        identity
-    elseif DerOrder === 2
-        pvalue
-    else
-        ComposedF(ntuple(_ -> pvalue, Val(DerOrder - 1)))
-    end# handle both first order and that from recursion
-    fB = extract_partials
-    @inline ders = solve_ift(IFTObj, fB(getBNi(IFTObj, args, fY)))
-    return update_dual(IFTObj, ders, fB ∘ fY)
-end
-
-# Checks if the path has a seed_mixed, and if so we need to seed
-@inline needs_seed(f::ComposedF) = needs_seed(f.f)
-@inline needs_seed(::Tuple{}) = false
-@inline needs_seed(::Tuple{typeof(seed_mixed),Vararg}) = true
-@inline needs_seed(t::Tuple) = needs_seed(Base.tail(t))
-
-# Only the symmetric case changes.
-@inline _append_partial(::Val{false}, prefix::Tuple) = (prefix..., extract_partials)
-@inline _append_partial(::Val{true}, ::Tuple{}) = (extract_partials,)   # D = 1: no level below
-@inline _append_partial(::Val{true}, prefix::Tuple) = _append_sym(Val(needs_seed(prefix)), prefix)
-# A seed already exists earlier in the path: this entry is just a partial.
-@inline _append_sym(::Val{true}, prefix::Tuple) = (prefix..., extract_partials)
-# No seed yet: seed if the previous entry is pvalue.
-@inline _append_sym(::Val{false}, prefix::Tuple)     = _append_sym(prefix, last(prefix))
-@inline _append_sym(prefix::Tuple, ::typeof(pvalue)) = (prefix..., seed_mixed)
-@inline _append_sym(prefix::Tuple, ::Any)            = (prefix..., extract_partials)
-
-@inline paths_mixed_(::Type{DT}, ::Val{D}, ::Val{0}) where {DT<:Dual,D} = (ntuple(_ -> pvalue, D),)
-# @inline paths_mixed_(::Type{DT}, ::Val{0}, ::Val{0}) where {DT<:Dual} = ((),)
-@inline paths_mixed_(::Type{DT}, ::Val{D}, ::Val{D}) where {DT<:Dual,D} =
-    (ntuple(_ -> extract_partials, D),)
-@inline function paths_mixed_(::Type{DT}, ::Val{D}, ::Val{N}) where {DT<:Dual,D,N}
-    V = pvalue(DT)
-    sym = Val(is_symm(DT))
-    value_paths = map(p -> (p..., pvalue), paths_mixed_(V, Val(D - 1), Val(N)))
-    partial_paths = map(p -> _append_partial(sym, p), paths_mixed_(V, Val(D - 1), Val(N - 1)))
-    return (value_paths..., partial_paths...)
-end
-
-"""
-This gets the different combinations of partials and value fields which we need to solve for. 
-"""
-@inline paths_mixed(::Type{DT}, ::Val{N}) where {DT<:Dual,N} =
-    map(ComposedF, paths_mixed_(DT, Val(order(DT)), Val(N)))
-
-function SolveEachDer(
-    IFTObj::IFTObject{true},
-    BNi::Union{Number,AbstractArray{<:Number}},
-    f::ComposedF,
-)
-    if needs_seed(f) # here we seed.
-        seed_mixed(IFTObj, f)
-    else
-        ders = solve_ift(IFTObj, f(BNi))
-        update_dual(IFTObj, ders, f)
-    end
-end
-@inline SolveEachDer(
-    IFTObj::IFTObject{true},
-    BNi::Union{Number,AbstractArray{<:Number}},
-    f::Tuple{ComposedF},
-) = SolveEachDer(IFTObj, BNi, Base.first(f))
-SolveEachDer(
-    IFTObj::IFTObject{true},
-    BNi::Union{Number,AbstractArray{<:Number}},
-    f::Tuple{Vararg{ComposedF}},
-) = SolveEachDer(SolveEachDer(IFTObj, BNi, Base.first(f)), BNi, Base.tail(f))
-
-function SolveOrder(IFTObj::IFTObject{true,DT}, args, ::Val{N}) where {DT,N} # entry
-    BNi = getBNi(IFTObj, args, identity) # single eval per loop
-    paths = paths_mixed(DT, Val(N))
-    return SolveEachDer(IFTObj, BNi, paths) # recurse to avoid type instability on runtime for loop on paths
-end
-
-ift_recursive(IFTObj::IFTObject{true,DT}, args) where {DT<:Dual{<:Any,<:Dual}} =
-    SolveOrders(IFTObj, args, Val(order(DT)))
-# Below unrolls the loop with Val args
-@inline SolveOrders(IFTObj::IFTObject{true}, args, ::Val{1}) = SolveOrder(IFTObj, args, Val(1))
-SolveOrders(IFTObj::IFTObject{true}, args, ::Val{N}) where {N} =
-    SolveOrder(SolveOrders(IFTObj, args, Val(N - 1)), args, Val(N))
+    SolveOrders(Val(order(DT)), IFTObj, args)
 
 """
 ```julia

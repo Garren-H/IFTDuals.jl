@@ -52,7 +52,7 @@ function validate_args(
         )
     partials_dims = get_partials_dims(DT)
     all_parts_is_one = isempty(partials_dims)
-    l = prod(partials_dims)
+    l = max_length_buff(TY <: IFTStruct ? y.y : y, DT)
     if TY <: Number
         all_parts_is_one && (
             TB <: Nothing || throw(
@@ -72,7 +72,6 @@ function validate_args(
         if TB <: Nothing
             throw(ArgumentError("Expected a buffer for solves. Found nothing"))
         elseif TB <: AbstractArray
-            l *= length(y)
             length(BK_buff) < l && throw(
                 DimensionMismatch(
                     "Incompatable dimensions of the solve array. Expected length $(green(l)) but got $(red(length(BK_buff)))",
@@ -272,9 +271,13 @@ function construct_BK_buff(
     if TJ <: Number && isempty(partials_dims)
         nothing
     else
-        Vector{primal_type}(undef, prod(partials_dims) * size(neg_J, 1))
+        Vector{primal_type}(undef, size(neg_J, 1) * get_max_partials(DT))
     end
 end
+
+Base.@propagate_inbounds get_subarr(IFTObj::IFTObject, parts) =
+    get_subarr(IFTObj.y, IFTObj.BK_buff, parts)
+get_subarr(::IFTObject, parts::Tuple{Vararg{Number}}) = parts # no need to store in arr
 
 @noinline _buff_too_small(l, n) =
     n < l && throw(
@@ -282,26 +285,46 @@ end
             "Partial-array length exceeds solve-buffer length, $(green(l)) > $(red(n))",
         ),
     )
-function get_subarr(::Y, BK_buff::Array{T}, parts_arr::AbstractArray{T}) where {Y,T}
-    s = size(parts_arr)
-    Nders = prod(Base.front(s))
-    Nfuncs = Base.last(s)
-    l = Nders * Nfuncs
-    @boundscheck _buff_too_small(l, length(BK_buff))
-    # @inbounds copyto!(BK_buff, 1, parts_arr, 1, l)
-    _copy_parts!(BK_buff, parts_arr)
-    @inbounds if Y <: Number # if y is a scalar we just do inplace divide
-        reshape(view(BK_buff, Base.OneTo(l)), s)
-    else # dispatches to similar ldiv! path as Duals 
-        SolveMat{Nders}(reshape(view(BK_buff, Base.OneTo(l)), (Nders, Nfuncs)))
-    end
+# Parts can be anything
+Base.@propagate_inbounds function get_subarr(
+    ::Number,
+    BK_buff::Array{T},
+    parts_arr::Tuple{Vararg{Union{T,AbstractArray{T}},M}},
+) where {T,M}
+    @boundscheck _buff_too_small(sum(length, parts_arr), length(BK_buff))
+    return _copy_parts!(BK_buff, Val(false), parts_arr, 1, 0)
 end
 
-function _copy_parts!(buf::AbstractArray{T}, parts::AbstractArray{T,N}) where {T,N}
-    lead = CartesianIndices(Base.front(axes(parts)))   # leading dims
-    Nd = length(lead)
-    @inbounds for f in axes(parts, N)
-        off = (f - 1) * Nd
+# Parts should be AbstractArray, which dispatches to ldiv
+Base.@propagate_inbounds function get_subarr(
+    ::Union{AbstractVector,IFTStruct},
+    BK_buff::Array{T},
+    parts_arr::Tuple{Vararg{AbstractArray{T},M}},
+) where {T,M}
+    Nfuncs = last(size(Base.first(parts_arr)))
+    @boundscheck _same_ncols(Nfuncs, parts_arr)
+    @boundscheck _buff_too_small(sum(length, parts_arr), length(BK_buff))
+    return _copy_parts!(BK_buff, Val(true), parts_arr, Nfuncs, 0)
+end
+
+# For some reason copyto!(buf,base+1,p,1,len) is slow, so we unroll instead
+@inline function _copy_flat!(buf, p::AbstractArray, base::Int)
+    @inbounds for (k, x) in enumerate(p)
+        buf[base + k] = x
+    end
+    return nothing
+end
+
+@inline function _copy_block!(
+    buf::AbstractArray{T},
+    parts::AbstractArray{T},
+    ::Val{Nd}, # compiler may take advantge of compile Nders for some better performance
+    Nfuncs::Int,
+    base::Int,
+) where {T,Nd}
+    lead = CartesianIndices(Base.front(axes(parts)))
+    @inbounds for f in 1:Nfuncs
+        off = base + (f - 1) * Nd
         for k in 1:Nd
             buf[off + k] = parts[lead[k], f]
         end
@@ -309,9 +332,43 @@ function _copy_parts!(buf::AbstractArray{T}, parts::AbstractArray{T,N}) where {T
     return nothing
 end
 
-Base.@propagate_inbounds get_subarr(IFTObj::IFTObject, parts::AbstractArray{<:Number}) =
-    get_subarr(IFTObj.y, IFTObj.BK_buff, parts)
-get_subarr(::IFTObject, parts::Number) = parts # no need to store in arr
+# Matrix case: reshape to (Nd, Nfuncs), then wrap with Nd as a type parameter.
+@inline _block(buf, ::Val{true}, ::Val{Nd}, Nfuncs::Int, base::Int, len::Int) where {Nd} =
+    @inbounds SolveMat{Nd}(reshape(view(buf, (base + 1):(base + len)), Nd, Nfuncs))
+
+# --- Placing one part ------------------------------------------------------------------
+# Scalar: no copy, no view, no buffer space used.
+@inline _place_part!(::Any, ::Val, p::Number, ::Int, ::Int) = (p, 0)
+
+# Pure case: any array is one contiguous block of length(p) entries, original shape kept.
+@inline function _place_part!(buf, ::Val{false}, p::AbstractArray, ::Int, base::Int)
+    len = length(p)
+    _copy_flat!(buf, p, base)
+    v = @inbounds view(buf, (base + 1):(base + len))
+    return (v, len)
+end
+
+# Matrix mode: copy with leading dims flattened, return a SolveMat{Nd}.
+@inline function _place_part!(buf, mat::Val{true}, p::AbstractArray, Nfuncs::Int, base::Int)
+    Nd = prod(Base.front(size(p)))
+    vNd = Val(Nd)
+    _copy_block!(buf, p, vNd, Nfuncs, base)
+    len = Nd * Nfuncs
+    return (_block(buf, mat, vNd, Nfuncs, base, len), len)
+end
+
+# --- Whole tuple: each block starts where the previous one ended -------------------------
+@inline _copy_parts!(::Any, ::Val, ::Tuple{}, ::Int, ::Int) = ()
+
+@inline function _copy_parts!(buf, mat::Val, parts::Tuple, Nfuncs::Int, base::Int)
+    v, len = _place_part!(buf, mat, Base.first(parts), Nfuncs, base)
+    return (v, _copy_parts!(buf, mat, Base.tail(parts), Nfuncs, base + len)...)
+end
+
+@inline _same_ncols(ncols, ::Tuple{}) = true
+@inline _same_ncols(ncols, ps::Tuple) =
+    last(size(Base.first(ps))) == ncols ? _same_ncols(ncols, Base.tail(ps)) :
+    throw(DimensionMismatch("all parts must share the same last dimension"))
 
 extract_y(IFTObj::IFTObject) = extract_y(IFTObj.y)
 extract_y(y::IFTStruct) = y.y

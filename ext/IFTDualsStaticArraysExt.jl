@@ -14,13 +14,8 @@ import IFTDuals:
     factor_lu,
     lu,
     lu!,
-    update_dual,
     update_dual_,
     _update_dual!,
-    seed_symm,
-    seed_symm_,
-    seed_mixed,
-    seed_mixed_,
     IFTStruct,
     IFTObject,
     Dual,
@@ -29,7 +24,12 @@ import IFTDuals:
     NewtonIFT,
     leftdiv,
     SolveMat,
-    ntuple_stable
+    ntuple_stable,
+    ValTups,
+    ValIndTups,
+    ThreeTups,
+    __init_vector_val,
+    _same_ncols
 import StaticArrays:
     SArray,
     SMatrix,
@@ -141,17 +141,26 @@ function construct_BK_buff(::Val{true}, ::Type{DT}, neg_J::TJ) where {DT<:Dual,T
     (isempty(partials_dims) && TJ <: Number) ? nothing : Val(:Static) # We do not know the size here yet. SArrays are constructed as needed. 
 end
 
-function get_subarr(::Y, ::Val{:Static}, parts_arr::AbstractArray{T,N}) where {Y,T,N}
-    s = size(parts_arr)                      # must constant-fold
-    @inbounds if Y <: Number
-        L = prod(s)
-        return SArray{Tuple{s...},T,N,L}(parts_arr)
-    else
-        Nders  = prod(Base.front(s))
-        Nfuncs = Base.last(s)
-        L      = Nders * Nfuncs
-        return SolveMat{Nders}(SMatrix{Nders,Nfuncs,T,L}(parts_arr))
-    end
+function get_subarr(
+    ::Union{StaticVector{Nfuncs},IFTStruct{<:StaticVector{<:Nfuncs}}},
+    ::Val{:Static},
+    parts_arr::Tuple{Vararg{AbstractArray{T},M}},
+) where {T,M,Nfuncs}
+    ders_sizes = map(prod ∘ Base.front ∘ size, parts_arr)
+    @boundscheck _same_ncols(Nfuncs, parts_arr)
+    @inbounds return ntuple(
+        i -> SolveMat{ders_sizes[i]}(SMatrix{ders_sizes[i],Nfuncs,T}(parts_arr[i])),
+        Val(M),
+    )
+end
+
+function get_subarr(
+    ::Number,
+    ::Val{:Static},
+    parts_arr::Tuple{Vararg{Union{T,AbstractArray{T}},M}},
+) where {T,M}
+    ders_sizes = map(length, parts_arr)
+    @inbounds return ntuple(i -> SVector{ders_sizes[i],T}(parts_arr[i]), Val(M))
 end
 
 # first arg is whether to use static arrays for solves
@@ -160,27 +169,19 @@ factor_lu(::Val{false}, neg_J::StaticMatrix) = (checksquare(neg_J); lu!(MMatrix(
 
 # derivatives.jl overloads
 solve_and_restructure(
-    BK_buff::SolveMat{<:Any,<:StaticMatrix{<:Any,<:Any,T}},
+    i::Int,
+    BK_buff::Tuple{Vararg{SolveMat{<:Any,<:StaticMatrix{<:Any,<:Any,T}}}},
     neg_J::LU{<:LowerTriangular{T}},
-) where {T<:Number} = parent(neg_J \ BK_buff)
+) where {T<:Number} = parent(neg_J \ @inbounds(BK_buff[i]))
 
 # update_dual.jl overloads
-ntuple_updatedual(i, y::StaticVector, val::AbstractVector, f) =
-    @inbounds update_dual_(y[i], val[i], f, 1)
-ntuple_updatedual(i, y::StaticVector, val::AbstractArray, f) = update_dual_(y[i], val, f, i)
+ntuple_updatedual(i::Int, y::StaticVector, val::ValTups{M}, f::ThreeTups{M,Function}) where {M} =
+    update_dual_(@inbounds(y[i]), __init_vector_val(val, i), f)
 Base.@inline Base.@propagate_inbounds _update_dual!(
     y::S,
-    val::AbstractArray{<:Number},
-    f::F,
-) where {N,S<:StaticVector{N},F} = @inbounds S(ntuple_stable(Val(N), ntuple_updatedual, y, val, f))
-Base.@propagate_inbounds seed_symm(y::IFTStruct{<:StaticVector}, f::F) where {F} =
-    IFTStruct(seed_symm(y.y, f), y.F) # remake struct
-Base.@propagate_inbounds seed_symm(y::S, f::F) where {S<:StaticVector,F} =
-    S(seed_symm_(yy, f) for yy in y)
-Base.@propagate_inbounds seed_mixed(y::IFTStruct{<:StaticVector}, f::F) where {F} =
-    IFTStruct(seed_mixed(y.y, f), y.F) # remake struct
-Base.@propagate_inbounds seed_mixed(y::S, f::F) where {S<:StaticVector,F} =
-    S(seed_mixed_(yy, f) for yy in y)
+    val::ValTups{M},
+    f::ThreeTups{M,Function},
+) where {N,S<:StaticVector{N},M} = @inbounds S(ntuple_stable(Val(N), ntuple_updatedual, y, val, f))
 
 leftdiv(negJ::LU, F::StaticVector{<:Any,<:Dual}) = negJ \ F
 function NewtonIFT(

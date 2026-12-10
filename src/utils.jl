@@ -1,9 +1,11 @@
 const noADTypes = Union{String,Symbol,Nothing,Missing,Function}
 
 # Basically ntuple(i->f(i,args...),Val(N)), but no boxing of args
+@inline ntuple_stable(::Val{0}, f::F, args...) where {F} = ()
 @inline ntuple_stable(::Val{1}, f::F, args...) where {F} = (f(1, args...),)
 @inline ntuple_stable(::Val{2}, f::F, args...) where {F} = (f(1, args...), f(2, args...))
-@inline ntuple_stable(::Val{3}, f::F, args...) where {F} = (f(1, args...), f(2, args...), f(3, args...))
+@inline ntuple_stable(::Val{3}, f::F, args...) where {F} =
+    (f(1, args...), f(2, args...), f(3, args...))
 @inline ntuple_stable(::Val{N}, f::F, args...) where {N,F} =
     (ntuple_stable(Val(N - 1), f, args...)..., f(N, args...))
 
@@ -17,11 +19,12 @@ WrapperDerJac{inplace}(f::F, args::A) where {inplace,F,A} = WrapperDerJac{inplac
 (f::WrapperDerJac{false})(x) = f.f(x, f.args)
 (f::WrapperDerJac{true})(F, x) = f.f(F, x, f.args)
 
-inner_f(f::Tuple) = Base.last(f) # inner is always the final function in a unwrapped composed
-outer_f(f::Tuple{Function,Function}) = Base.first(f)
-outer_f(f::Tuple) = Base.front(f)
+inner_f(f::Tuple{Vararg{Function}}) = Base.last(f) # inner is always the final function in a unwrapped composed
+outer_f(f::Tuple{Vararg{Function}}) = Base.front(f)
+inner_f(f::Tuple) = map(inner_f, f)
+outer_f(f::Tuple) = map(outer_f, f)
 
-struct ComposedF{F<:Tuple} # ComposedFunction, but stored directly as a tuple. 
+struct ComposedF{F<:Tuple} <: Function # ComposedFunction, but stored directly as a tuple. 
     f::F
     function ComposedF{F}(f::F) where {F<:Tuple}
         length(f) === 0 && throw(ArgumentError("Cannot create empty composed"))
@@ -54,40 +57,16 @@ eval_composed(f::Function, x) = f(x)
 ∘(f::ComposedF, ::typeof(identity)) = f
 ∘(::typeof(identity), f::ComposedF) = f
 
-unwrap_function(f::Function) = f
+unwrap_function(f::Function) = (f,)
 unwrap_function(f::ComposedF) = f.f
+unwrap_function(f::Tuple) = map(unwrap_function, f) # in nested case, unwrap
 
 # Skip partial dimensions with npartials == 1.
+get_partials_dims(::Number) = ()
 get_partials_dims(::Type{<:Dual{<:Any,<:Number,N}}) where {N} = (N,)
 get_partials_dims(::Type{<:Dual{<:Any,<:Number,1}}) = ()
 get_partials_dims(::Type{<:Dual{<:Any,V,N}}) where {V<:Dual,N} = (get_partials_dims(V)..., N)
 get_partials_dims(::Type{<:Dual{<:Any,V,1}}) where {V<:Dual} = get_partials_dims(V)
-
-"""
-    max_length_buff(y, DT::Type{<:Dual})
-
-Compute the maximum number of entries required for the solve buffer used by `ift`.
-
-The result is `length(y)` multiplied by the product of the partial dimensions
-of `DT`. Dimensions of size one are omitted by `get_partials_dims`, so scalar
-Duals with only one partial each and vectors whose partial dimensions are all
-one produce the corresponding primal buffer length.
-
-This value can be used to determine whether static arrays are suitable for
-solve buffers.
-
-# Arguments
-- `y::Union{Number,AbstractVector}`: The primal solution or its length.
-- `DT::Type{<:Dual}`: The target ForwardDiff dual type.
-
-# Returns
-The maximum solve-buffer length as an `Int`.
-"""
-max_length_buff(y::Union{Number,AbstractVector}, ::Type{DT}) where {DT<:Dual} =
-    length(y) * prod(get_partials_dims(DT))
-
-order_greater_than_one(::Type{<:Dual{<:Any,<:Dual}}) = true
-order_greater_than_one(::Type{<:Dual}) = false
 
 # functions to extract partials
 """
@@ -462,5 +441,136 @@ end
     end
     return Expr(:call, :_reduce, args)
 end
+
+# get the paths in which we transcend.
+# precomputes is_symm for each nesting, storing inner most first. For order K, we get K-1. returning Val(<:Bool) for compile time
+@inline sym_flags(::Type{<:Dual{<:Any,<:Number}}) = ()   # innermost level
+@inline sym_flags(::Type{DT}) where {DT<:Dual{<:Any,<:Dual}} =
+    (sym_flags(pvalue(DT))..., Val(is_symm(DT)))
+
+# concat a nested tuple. 
+@inline _cat(::Tuple{}) = ()
+@inline _cat(t::Tuple) = (Base.first(t)..., _cat(Base.tail(t))...)
+
+# this determines how many symmetric variations there is relative to the previous split 
+# essentially determing the number of permutations we need to consider in this subset. 
+@inline _run(::Tuple{}) = Val(0)
+@inline _run(fl::Tuple) = _runstep(Base.first(fl), Base.tail(fl))
+@inline _runstep(::Val{false}, ::Tuple) = Val(0)
+@inline _runstep(::Val{true}, rest::Tuple) = _inc(_run(rest))
+@inline _inc(::Val{N}) where {N} = Val(N + 1)
+
+@inline _drop(t::Tuple, ::Val{0}) = t
+@inline _drop(t::Tuple, ::Val{N}) where {N} = _drop(Base.tail(t), Val(N - 1))
+
+# different permutations of the partials, recursed for type stability and compile time runs
+@inline perms(::Val{0}, ::Val{0}) = ((),)
+@inline perms(::Val{G}, ::Val{0}) where {G} = (ntuple(_ -> pvalue, Val(G)),)
+@inline perms(::Val{G}, ::Val{G}) where {G} = (ntuple(_ -> extract_partials, Val(G)),)
+@inline function perms(::Val{G}, ::Val{K}) where {G,K}
+    vals  = map(p -> (p..., pvalue),           perms(Val(G - 1), Val(K)))
+    parts = map(p -> (p..., extract_partials), perms(Val(G - 1), Val(K - 1)))
+    return (vals..., parts...)
+end
+
+@inline _upto(::Val{0}) = (Val(0),)
+@inline _upto(::Val{M}) where {M} = (_upto(Val(M - 1))..., Val(M))
+
+# --- Groups of the levels from the head of the current run outwards --------------------
+# fl = flags of the levels AFTER the head level of the current run (head level has no flag).
+# Returns a tuple of groups; a group is a tuple of full paths (one accessor per level).
+@inline _groups(fl::Tuple, N::Val) = _after_run(_run(fl), fl, N)
+
+@inline function _after_run(r::Val{R}, fl::Tuple, N::Val) where {R}
+    G    = Val(R + 1)                         # size of this run
+    rest = _drop(fl, r)                       # () or (Val(false), ...)
+    js   = _upto(Val(min(R + 1, _nval(N))))   # partials placed in this run: 0..min(G,N)
+    return _cat(map(j -> _with_j(j, G, rest, N), js))
+end
+@inline _nval(::Val{N}) where {N} = N
+
+# Place J partials in this run, then solve the remaining levels with N - J.
+@inline function _with_j(j::Val{J}, G::Val, rest::Tuple, ::Val{N}) where {J,N}
+    arr   = perms(G, j)
+    inner = _inner(rest, Val(N - J))
+    return map(grp -> _cross(arr, grp), inner)
+end
+
+# Remaining levels: none left -> one empty group iff no partials remain.
+@inline _inner(::Tuple{}, ::Val{0}) = (((),),)
+@inline _inner(::Tuple{}, ::Val)    = ()
+@inline _inner(rest::Tuple, N::Val) = _groups(Base.tail(rest), N)   # head of rest starts a new run
+
+# Every arrangement of this run, followed by every member of the inner group.
+@inline _cross(arr::Tuple, grp::Tuple) =
+    _cat(map(a -> map(p -> (a..., p...), grp), arr))
+
+@inline paths_mixed(::Type{DT}, ::Val{N}) where {DT<:Dual,N} =
+    map(g -> map(ComposedF, g), _groups(sym_flags(DT), Val(N)))
+
+# Utils to compute the max buffer length. We extract all K^th order partials once for a update of duals.
+# similar to get_partials_dims, but we keep dims for N===1
+@inline _level_dims(::Type) = ()
+@inline _level_dims(::Type{DT}) where {V,N,DT<:Dual{<:Any,V,N}} = (_level_dims(V)..., N)
+
+@inline _path_tuple(f::ComposedF) = _path_tuple(unwrap_function(f))
+@inline _path_tuple(t::Tuple)     = t
+@inline _path_tuple(f::Function)  = (f,)
+
+# consider the unique partials
+@inline _solved(g::Tuple)     = Base.first(g)
+@inline _solved(f::ComposedF) = f
+
+# add diff order only if we have a diff level. pvalue indicates non diff, so default to 1  
+@inline _factor(::typeof(extract_partials), d::Int) = d
+@inline _factor(::typeof(pvalue), ::Int)            = 1
+
+# for a given partial we multiple all dimenions of the partials here. So for second order partials (partials, partials) an ds=(N1,N2), this returns N1*N2
+# If we have different combinations of where some fields are value fields, then we multiple by 1 as above yielding for instance N1 * 1 * N2 for(partials, value, partials)
+@inline _path_nders(::Tuple{}, ::Tuple) = 1
+@inline _path_nders(p::Tuple, ds::Tuple) =
+    _factor(Base.first(p), Base.first(ds)) * _path_nders(Base.tail(p), Base.tail(ds))
+
+# performs the multiplication of ders per derivatives and sums them 
+@inline _sum_groups(::Tuple{}, ::Tuple) = 0
+@inline _sum_groups(groups::Tuple, ds::Tuple) =
+    _path_nders(_path_tuple(_solved(Base.first(groups))), ds) + _sum_groups(Base.tail(groups), ds)
+
+# intermediate dispatch to otain the different unique partials paths via paths_mixed and computes the number of ders at der order N
+@inline nders_at(::Type{DT}, ::Val{N}) where {DT<:Dual,N} =
+    _sum_groups(paths_mixed(DT, Val(N)), _level_dims(DT))
+
+# compares nders at der order N and N-1 and returns the largest. Unrolls at compile time and hence avoids runtime loops. 
+@inline get_each_nders(::Type{DT}, ::Val{0}) where {DT<:Dual} = 0
+@inline get_each_nders(::Type{DT}, ::Val{N}) where {DT<:Dual,N} =
+    max(get_each_nders(DT, Val(N - 1)), nders_at(DT, Val(N)))
+
+@inline get_max_partials(::Type{DT}) where {DT<:Dual} = get_each_nders(DT, Val(order(DT)))
+
+"""
+    max_length_buff(y, DT::Type{<:Dual})
+
+Compute the maximum number of entries required for the solve buffer used by `ift`.
+
+The result is `length(y)` multiplied by the product of the partial dimensions
+of `DT`. Dimensions of size one are omitted by `get_partials_dims`, so scalar
+Duals with only one partial each and vectors whose partial dimensions are all
+one produce the corresponding primal buffer length.
+
+This value can be used to determine whether static arrays are suitable for
+solve buffers.
+
+# Arguments
+- `y::Union{Number,AbstractVector}`: The primal solution or its length.
+- `DT::Type{<:Dual}`: The target ForwardDiff dual type.
+
+# Returns
+The maximum solve-buffer length as an `Int`.
+"""
+max_length_buff(y::Union{Number,AbstractVector}, ::Type{DT}) where {DT<:Dual} =
+    length(y) * prod(get_max_partials(DT))
+
+order_greater_than_one(::Type{<:Dual{<:Any,<:Dual}}) = true
+order_greater_than_one(::Type{<:Dual}) = false
 
 export pvalue, nested_pvalue, promote_common_dual_type, promote_my_type, max_length_buff
